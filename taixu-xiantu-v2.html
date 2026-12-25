@@ -463,6 +463,37 @@
   .volMix input.vol{width:76px;height:18px;accent-color:#f2d28c;cursor:pointer}
   #overlayPause .volMix{margin-top:0;margin-bottom:16px;background:rgba(6,22,24,.5)}
   @media (max-width:560px){ .volMix{gap:6px 10px;padding:6px 10px} .volMix input.vol{width:56px} .volMix label{font-size:11px} }
+  /* —— 渡劫飞升 / 道果 —— */
+  .btn.gold{background:linear-gradient(180deg,#ffe9b0,#e9b85c);color:#241a06;border:1px solid #fff2c8;box-shadow:0 6px 22px rgba(240,190,90,.32),inset 0 1px 0 rgba(255,255,255,.65);font-weight:700}
+  .btn.gold:hover{filter:brightness(1.06)}
+  .btn.gold:disabled{filter:grayscale(.6) brightness(.72);cursor:not-allowed}
+  .ascBar{display:flex;flex-direction:column;align-items:center;gap:8px;margin:-2px 0 12px;max-width:680px}
+  .ascTxt{font-size:12px;color:#a9c9bd;letter-spacing:1px;text-align:center;line-height:1.65}
+  .ascTxt b{color:#ffe2a6}
+  #overlayTrib{z-index:40;background:radial-gradient(120% 90% at 50% 42%,rgba(18,11,34,.985),rgba(3,3,9,.995))}
+  .tribWrap{max-width:640px;text-align:center;padding:8px 18px}
+  .tribDesc{font-size:15px;line-height:2;color:#e6f2ec;margin:14px auto 14px;max-width:580px}
+  .tribDesc b{color:#ffe2a6}
+  .tribWarn{display:inline-block;margin-top:8px;color:#ff9aa8;font-size:13px}
+  .tribGot{font-size:12px;color:#f2d28c;margin-bottom:20px;letter-spacing:1px}
+  .verdict.ascendV{color:#ffe2a6;text-shadow:0 0 30px rgba(255,212,120,.7),0 0 70px rgba(255,170,80,.38)}
+  .dgBox{margin:4px 0 10px;padding:12px 12px 10px;border:1px solid rgba(242,210,140,.35);border-radius:16px;background:radial-gradient(120% 120% at 50% 0%,rgba(70,48,16,.5),rgba(10,24,26,.55));width:100%}
+  .dgTitle{font-family:'STKaiti','KaiTi',serif;font-size:17px;letter-spacing:5px;color:#ffe2a6;margin-bottom:10px;text-align:center}
+  .dgCards{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .dgCard{flex:1 1 120px;max-width:190px;min-width:112px;padding:12px 8px 10px;border-radius:14px;border:1px solid rgba(242,210,140,.28);background:linear-gradient(180deg,rgba(28,46,44,.85),rgba(10,22,24,.85));cursor:pointer;text-align:center;transition:transform .15s,border-color .15s,box-shadow .15s}
+  .dgCard:hover{transform:translateY(-3px);border-color:#ffe2a6;box-shadow:0 8px 26px rgba(240,190,90,.22)}
+  .dgIc{font-size:24px;line-height:1.2}
+  .dgName{font-family:'STKaiti','KaiTi',serif;font-size:17px;color:#ffe2a6;margin:4px 0 6px;letter-spacing:2px}
+  .dgDesc{font-size:12.5px;color:#cfe6dc;line-height:1.6;min-height:40px}
+  .dgNow{font-size:11px;color:#93b3a6;margin-top:6px}
+  .dgGot{text-align:center;font-family:'STKaiti','KaiTi',serif;font-size:20px;color:#ffe2a6;padding:6px 0 4px}
+  .dgGot span{display:block;font-family:'Microsoft YaHei',system-ui,sans-serif;font-size:12.5px;color:#cfe6dc;margin-top:6px;letter-spacing:1px}
+  @media (max-width:560px){
+    .ascTxt{font-size:11px}
+    .tribDesc{font-size:13.5px;line-height:1.9}
+    .dgCard{flex:1 1 100%;max-width:320px}
+    .dgDesc{min-height:0}
+  }
 </style>
 </head>
 <body>
@@ -582,7 +613,29 @@
       <div class="wvColTitle">妖王遗宝 · 择一</div>
       <div class="cards" id="treasureCards"></div>
     </div>
+    <div class="ascBar" id="ascBar">
+      <div class="ascTxt" id="ascTxt"></div>
+      <button class="btn gold small hidden" id="btnAscend">渡 劫 飞 升</button>
+    </div>
     <button class="btn" id="btnNextWave">迎战第 2 波</button>
+  </div>
+
+  <!-- ===== 渡劫飞升（确认） ===== -->
+  <div id="overlayTrib" class="overlay hidden">
+    <div class="tribWrap">
+      <div class="kicker">HEAVENLY TRIBULATION · 天劫将至</div>
+      <h2 class="title" style="font-size:32px;letter-spacing:8px;margin:6px 0 10px">引 雷 入 体</h2>
+      <div class="tribDesc">
+        撑过 <b>15 息</b>五行落雷（金圈预警一息后劈落，可行走躲避），即可<b>渡劫飞升</b>。<br>
+        此世功德圆满：重开一世时保留仙缘与道号，并自三枚<b>道果</b>中择一，<b>永世相随</b>。<br>
+        <span class="tribWarn">若在雷劫中陨落：兵解归尘，按寻常结算，本次不得道果。</span>
+      </div>
+      <div class="tribGot" id="tribGot"></div>
+      <div class="row">
+        <button class="btn gold" id="btnTribGo">引 雷 入 体</button>
+        <button class="btn ghost" id="btnTribCancel">暂 不 渡 劫</button>
+      </div>
+    </div>
   </div>
 
   <!-- ===== 暂停 ===== -->
@@ -918,17 +971,37 @@ const MAX_W_SLOTS = 6, MAX_P_SLOTS = 6;     // 神通 6 格 / 心法 6 格：制
 /* ---------- 仙缘（局外成长：解锁起手神通 / 初始灵石） ---------- */
 const META_KEY = 'taixu_meta_v1';
 const META_GOLD_COST = [30, 50, 80];        // 灵石机缘：每级初始灵石 +5，最高 3 级
+// 道果（渡劫飞升奖励的永久词条：跨局永久生效、可叠层）
+const DAOGUO = {
+  blade:  { name:'剑心道果', icon:'⚔️', max:5, desc:'永世：全部伤害 +6%/层' },
+  body:   { name:'不坏道果', icon:'🛡️', max:5, desc:'永世：气血上限 +14/层' },
+  spirit: { name:'灵蕴道果', icon:'✨', max:6, desc:'永世：灵气获取 +8%/层' },
+  wealth: { name:'聚宝道果', icon:'💎', max:5, desc:'永世：初始灵石 +10/层' },
+  swift:  { name:'御风道果', icon:'🌀', max:5, desc:'永世：移动速度 +4%/层' },
+  fate:   { name:'天机道果', icon:'📿', max:5, desc:'永世：神通冷却 −3%/层' }
+};
 function clampInt(v, a, b){ v = v | 0; return v < a ? a : (v > b ? b : v); }
 function loadMeta(){
   let m = {};
   try { m = JSON.parse(localStorage.getItem(META_KEY) || '{}') || {}; } catch(e){ m = {}; }
   const unlocked = Array.isArray(m.unlocked) ? m.unlocked.filter(id => typeof id === 'string' && WEAPONS[id]) : [];
-  return { xianyuan: Math.max(0, m.xianyuan | 0), unlocked, goldLv: clampInt(m.goldLv, 0, 3), runs: Math.max(0, m.runs | 0) };
+  const dg = {};
+  if (m.daoguo && typeof m.daoguo === 'object'){
+    for (const id in DAOGUO){
+      const n = clampInt(m.daoguo[id], 0, DAOGUO[id].max);
+      if (n > 0) dg[id] = n;
+    }
+  }
+  return { xianyuan: Math.max(0, m.xianyuan | 0), unlocked, goldLv: clampInt(m.goldLv, 0, 3), runs: Math.max(0, m.runs | 0),
+    ascend: Math.max(0, m.ascend | 0), daoguo: dg };
 }
 let META = loadMeta();
 function saveMeta(){ try { localStorage.setItem(META_KEY, JSON.stringify(META)); } catch(e){} }
 function weaponUnlocked(id){ return STARTERS.indexOf(id) >= 0 || META.unlocked.indexOf(id) >= 0; }
 function addXianyuan(n){ META.xianyuan += Math.max(0, Math.round(n)); saveMeta(); }
+function daoguo(id){ return (META.daoguo && (META.daoguo[id] | 0)) || 0; }
+function daoguoSum(){ let n = 0; for (const id in META.daoguo) n += META.daoguo[id] | 0; return n; }
+function daoguoText(){ const a = []; for (const id in DAOGUO) if (daoguo(id) > 0) a.push(DAOGUO[id].name + '×' + daoguo(id)); return a.join(' · '); }
 function relic(k){ return (S.relics && S.relics[k]) || 0; }
 function healMul(){ return (S.tianjie && S.tianjie.kind === 'fog') ? 0.5 : 1; }
 function weaponSlotCount(){ return S.slots.filter(Boolean).length; }
@@ -1053,7 +1126,8 @@ function resetRun(){
   S.wave = 1; S.waveTime = RULESET.firstWaveDuration || 18; S.waveEnded = false;
   S.gold = RULESET.startGold; S.time = 0; S.kills = 0; S.damageDealt = 0;
   S.level = 1; S.xp = 0; S.xpNeed = RULESET.xp.base;
-  S.player = { x: A.w/2, y: A.h/2, hp:RULESET.player.hp, maxHp:RULESET.player.hp, iframe:0, face:-Math.PI/2, moving:false };
+  const baseHp = RULESET.player.hp + 14 * daoguo('body');
+  S.player = { x: A.w/2, y: A.h/2, hp:baseHp, maxHp:baseHp, iframe:0, face:-Math.PI/2, moving:false };
   S.enemies.length = 0; S.eproj.length = 0; S.projectiles.length = 0; S.gems.length = 0;
   S.particles.length = 0; S.texts.length = 0; S.effects.length = 0; S.decals.length = 0;
 
@@ -1066,6 +1140,7 @@ function resetRun(){
   S.shake = 0; S.hitFlash = 0; S.result = null;
   S.overdrive = { dmg:0, cd:0, hp:0, crit:0, spd:0 };
   S.tianjie = null; S.rerollLeft = 0; S.insightLeft = 0; S.shopRefreshLeft = 0;
+  S.trib = null; S.daoguoOffers = []; S.daoguoPicked = '';
   S.bossRage = 0; S.bossRageT = 0; S.treasureOffers = [];
   S.relics = { dmg:0, hp:0, gold:0, spd:0, cd:0, crit:0 };
   S.taken = { melee:0, proj:0, dash:0, thunder:0 };
@@ -1114,17 +1189,17 @@ function dmgMul(){
   const furyMul = 1 + Math.floor(missing * 10) * 0.03 * passive('fury');
   const odCost = Math.max(0.55, 1 - 0.03*over('cd'));          // 意随心动代价：每层伤害 −3%
   const relicMul = 1 + 0.25*relic('dmg');                       // 妖王遗宝 · 斩王印
-  return (1 + 0.15*passive('power')) * (1 + 0.12*over('dmg')) * odCost * relicMul *
+  return (1 + 0.15*passive('power')) * (1 + 0.12*over('dmg')) * odCost * relicMul * (1 + 0.06*daoguo('blade')) *
          furyMul * RULESET.tuning.dmgMul * WEAPON_POWER;
 }
 function goldMul(){ return (1 + 0.20*passive('greed')) * (1 + 0.25*relic('gold')); }
-function xpMul(){ return 1 + 0.10*passive('siphon'); }
-function cdMul(){ return Math.pow(0.9, passive('haste')) * Math.pow(0.93, over('cd')) * Math.max(0.55, 1 - 0.10*relic('cd')); }
+function xpMul(){ return (1 + 0.10*passive('siphon')) * (1 + 0.08*daoguo('spirit')); }
+function cdMul(){ return Math.pow(0.9, passive('haste')) * Math.pow(0.93, over('cd')) * Math.max(0.55, 1 - 0.10*relic('cd')) * Math.max(0.5, 1 - 0.03*daoguo('fate')); }
 // 扳机改装：对所有武器生效（枪械、喷射器、导弹、炮击、震爆弹、无人机都算）
 function cdMulFor(id){
   return Math.max(0.22, cdMul() * Math.pow(0.90, passive('trigger')));
 }
-function moveSpeed(){ return RULESET.player.speed * (1 + 0.08*passive('boots') + 0.05*over('spd') + 0.08*relic('spd')) * Math.max(0.60, 1 - 0.04*over('hp')) * RULESET.tuning.spdMul; }
+function moveSpeed(){ return RULESET.player.speed * (1 + 0.08*passive('boots') + 0.05*over('spd') + 0.08*relic('spd')) * (1 + 0.04*daoguo('swift')) * Math.max(0.60, 1 - 0.04*over('hp') + 0.02*daoguo('body')) * RULESET.tuning.spdMul; }
 function pickupRange(){ return RULESET.player.pickup * (1 + 0.35*passive('magnet')); }
 function rangeMul(){ return 1 + 0.20*passive('scope'); }
 function critChance(){ return Math.min(0.85, 0.10*passive('crit') + 0.08*over('crit') + 0.06*relic('crit')); }
@@ -2067,7 +2142,7 @@ function audioUpdate(dt){
     const threat = Math.min(1, near / 15);
     const hpFrac = P.maxHp > 0 ? P.hp / P.maxHp : 1;
     const low = clamp((0.55 - hpFrac) / 0.35, 0, 1);
-    const boss = (S.boss && !S.boss.dead) ? 1 : 0;
+    const boss = ((S.boss && !S.boss.dead) || S.trib) ? 1 : 0;
     let target = 0.30 + threat * 0.32 + low * 0.14 + boss * 0.34 + (S.combo > 24 ? 0.05 : 0);
     if (boss) target = Math.max(target, 0.80);
     BGM.target = clamp(target, 0, 1);
@@ -2970,6 +3045,130 @@ function chooseTreasure(i){
   renderWaveScreen();
 }
 
+/* =========================================================
+   9.x 渡劫飞升（第 40 波后：15 息雷劫 → 重开一世 + 道果三选一）
+   ========================================================= */
+const TRIB_SECONDS = 15;
+
+function rollDaoguo(){
+  const pool = Object.keys(DAOGUO).filter(id => daoguo(id) < DAOGUO[id].max);
+  for (let i = pool.length - 1; i > 0; i--){ const j = (Math.random() * (i + 1)) | 0; const x = pool[i]; pool[i] = pool[j]; pool[j] = x; }
+  return pool.slice(0, 3);
+}
+function daoguoHTML(){
+  if (!S.daoguoOffers || !S.daoguoOffers.length) return '';
+  let h = '<div class="dgBox" id="dgBox"><div class="dgTitle">道 果 · 择一永世相随</div><div class="dgCards" id="dgCards">';
+  S.daoguoOffers.forEach((id, i) => {
+    const D = DAOGUO[id], cur = daoguo(id);
+    h += '<div class="dgCard" data-dg="' + i + '"><div class="dgIc">' + D.icon + '</div>' +
+         '<div class="dgName">' + D.name + '</div><div class="dgDesc">' + D.desc + '</div>' +
+         '<div class="dgNow">已拥有 ×' + cur + ' → ×' + (cur + 1) + '</div></div>';
+  });
+  return h + '</div></div>';
+}
+function pickDaoguo(i, silent){
+  if (!S.daoguoOffers || !S.daoguoOffers.length) return;
+  const id = S.daoguoOffers[i] || S.daoguoOffers[0];
+  if (!id) return;
+  META.daoguo[id] = Math.min(DAOGUO[id].max, (META.daoguo[id] | 0) + 1);
+  saveMeta();
+  S.daoguoOffers = [];
+  S.daoguoPicked = id;
+  if (!silent) sfx('treasure');
+  const box = $('dgBox');
+  if (box){
+    box.innerHTML = '<div class="dgTitle">已 得 道 果</div><div class="dgGot">' + DAOGUO[id].icon + ' ' + DAOGUO[id].name +
+      ' ×' + META.daoguo[id] + '<span>' + DAOGUO[id].desc + ' · 下一世起永世生效</span></div>';
+  }
+  refreshMetaUI();
+}
+function ensureDaoguo(){
+  if (S.daoguoOffers && S.daoguoOffers.length) pickDaoguo(0, true);
+}
+function openTribConfirm(){
+  if (S.phase !== 'wave' || S.wave < 40) return;
+  const dgT = daoguoText();
+  $('tribGot').textContent = '现有道果：' + (dgT || '尚无') + ' · 已飞升 ' + (META.ascend || 0) + ' 次';
+  $('overlayTrib').classList.remove('hidden');
+  sfx('ui_open');
+}
+function beginTribulation(){
+  if (S.phase !== 'wave' || S.wave < 40) return;
+  $('overlayTrib').classList.add('hidden');
+  $('overlayWave').classList.add('hidden');
+  $('overlayLevel').classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  S.offers = []; S.treasureOffers = []; S.pendingLevels = 0;
+  S.daoguoOffers = []; S.daoguoPicked = '';
+  S.bossDefeated = false; S.boss = null; S.waveEnded = false; S.tianjie = null;
+  S.enemies.length = 0; S.eproj.length = 0; S.projectiles.length = 0; S.effects.length = 0;
+  S.gems.length = 0; S.particles.length = 0; S.texts.length = 0; S.decals.length = 0;   // 清场，雷劫台上只留雷
+  S.trib = { t: TRIB_SECONDS, total: TRIB_SECONDS, next: 0.45, count: 0, adds: 2.2 };
+  S.phase = 'playing';
+  S.player.iframe = Math.max(S.player.iframe || 0, 1.0);   // 入场 1 秒无敌，不白给
+  $('banner').classList.remove('on');
+  showBanner('天 劫 已 至 · 撑 过 ' + TRIB_SECONDS + ' 息');
+  S.shake = Math.max(S.shake, 10);
+  bgmSetBoss(true);
+  sfx('tianjie');
+}
+function spawnTribAdd(){
+  const P = S.player, a = rand(0, TAU), d = rand(300, 420);
+  const x = clamp(P.x + Math.cos(a) * d, 30, A.w - 30), y = clamp(P.y + Math.sin(a) * d, 30, A.h - 30);
+  spawnEnemy(Math.random() < 0.5 ? 'wraith' : 'bat', { at:{ x, y } });
+}
+function updateTribulation(dt){
+  const T = S.trib, P = S.player;
+  T.t -= dt; T.next -= dt; T.adds -= dt;
+  // 雷劫：多数追着主角落，少数撒在四周；金圈预警 1 息后劈落
+  if (T.next <= 0){
+    T.next = Math.max(0.42, 0.7 - T.count * 0.012);
+    T.count++;
+    let tx, ty;
+    if (T.count % 3 === 0){ tx = P.x + rand(-18, 18); ty = P.y + rand(-18, 18); }
+    else { const a = rand(0, TAU), dd = rand(64, 200); tx = P.x + Math.cos(a) * dd; ty = P.y + Math.sin(a) * dd; }
+    tx = clamp(tx, 46, A.w - 46); ty = clamp(ty, 46, A.h - 46);
+    S.effects.push({ kind:'thunder', x:tx, y:ty, r:66, delay:1.0, life:1.3, max:1.3,
+      dmg: Math.round(ENEMY_TYPES.zombie.dmg * 0.9 * enemyDmgScale() * 1.12), done:false });
+  }
+  // 心魔：每 2.6 息自远处现身 2 只（最后 3 息不再添乱）
+  if (T.adds <= 0 && T.t > 3){ T.adds = 2.6; spawnTribAdd(); spawnTribAdd(); }
+  if (T.t <= 0){ S.trib = null; ascendSuccess(); }
+}
+function ascendSuccess(){
+  S.phase = 'result';
+  const gain = 50 + Math.floor(S.wave * 1.5 + S.kills / 50 + S.level / 2 + S.gold / 100) + 12 * (META.ascend || 0);
+  S.result = { mode:S.mode, win:true, ascend:true, wave:S.wave, time:S.time, kills:S.kills, level:S.level, dmg:S.damageDealt, xianyuan:gain };
+  META.ascend = (META.ascend || 0) + 1;
+  META.runs = (META.runs || 0) + 1;
+  addXianyuan(gain);
+  S.daoguoOffers = rollDaoguo();
+  S.daoguoPicked = '';
+  S.curve.push({ w: S.wave, lv: S.level });
+  $('verdict').textContent = '渡 劫 飞 升';
+  $('verdict').className = 'verdict ascendV';
+  $('verdictSub').textContent = '第 ' + META.ascend + ' 次飞升 · 撑过 ' + TRIB_SECONDS + ' 息雷劫 · 得证仙位';
+  $('endWave').textContent = S.wave + ' 波';
+  $('endKill').textContent = S.kills;
+  $('endLv').textContent = S.level;
+  $('endDmg').textContent = Math.round(S.damageDealt).toLocaleString();
+  $('endBest').textContent = Math.round(S.bestHit || 0).toLocaleString();
+  $('endXy').textContent = '+' + gain;
+  $('endExtra').innerHTML = daoguoHTML() + curveHTML() + causeHTML();
+  const rec = recordRun(S.result);
+  $('rankTag').textContent = (rec.rank <= 10 ? ('本机仙途榜第 ' + rec.rank + ' 名 · ') : '') + '仙缘共 ' + META.xianyuan + ' · 飞升 ' + META.ascend + ' 次';
+  $('nameInput').value = playerName();
+  refreshBest();
+  refreshMetaUI();
+  $('overlayWave').classList.add('hidden');
+  $('overlayTrib').classList.add('hidden');
+  $('overlayEnd').classList.remove('hidden');
+  $('hud').classList.add('hidden');
+  S.joy.active = false; S.joy.id = null; S.joy.dx = 0; S.joy.dy = 0;
+  bgmStop();
+  sfx('ascend');
+}
+
 /* ---------- 妖王狂暴：拖延 10 秒 +1 层 ---------- */
 function bossRageUp(){
   const b = S.boss;
@@ -3194,6 +3393,16 @@ function renderWaveScreen(){
   const nb = $('btnNextWave');
   nb.disabled = hasTreasure;
   nb.textContent = hasTreasure ? '先择妖王遗宝' : ('迎战第 ' + (S.wave + 1) + ' 波');
+  // —— 飞升之门：第 40 波妖王伏诛后开启
+  const ab = $('btnAscend'), at = $('ascTxt');
+  if (S.wave >= 40){
+    ab.classList.remove('hidden');
+    ab.disabled = hasTreasure;
+    at.innerHTML = '已历四九之数 · 渡劫飞升：撑过 <b>' + TRIB_SECONDS + ' 息</b>雷劫，此世重开并择一枚<b>道果</b>永世相随（已飞升 ' + (META.ascend || 0) + ' 次）';
+  } else {
+    ab.classList.add('hidden');
+    at.innerHTML = '飞升之门：伏诛第 <b>40</b> 波「幽冥魔尊」后开启（今第 ' + S.wave + ' 波）';
+  }
 }
 
 // 自己手上的神通 / 心法是否全部修满（槽位上限版：不再要求 16+16 全收）
@@ -3589,8 +3798,13 @@ function update(dt){
     return;
   }
 
+  // 渡劫：雷劫读秒（不刷常规妖潮、不推进波次）
+  if (S.phase === 'playing' && S.trib){
+    updateTribulation(dt);
+    if (S.phase !== 'playing') return;
+  }
   // 波次计时
-  if (S.phase === 'playing'){
+  if (S.phase === 'playing' && !S.trib){
     S.waveTime -= dt;
     // 第 1 波：开波约 9 秒时先给一次「悟道」，首奖励不必干等 30 秒
     if (S.wave === 1 && !S.firstOfferDone && S.waveTime <= (S.firstOfferAt === undefined ? 9 : S.firstOfferAt)){
@@ -3693,7 +3907,8 @@ function update(dt){
   S.hitFlash = Math.max(0, S.hitFlash - dt*1.4);
   S.shake = Math.max(0, S.shake - dt*34);
 
-  // 刷怪
+  // 刷怪（渡劫中不刷常规妖潮）
+  if (!S.trib)
   {
     const cfg = modeCfg();
     const rate = (RULESET.spawn.baseRate + cfg.ratePerWave*(S.wave-1)) *
@@ -4595,6 +4810,14 @@ function render(){
     ctx.fillStyle = 'rgba(235,40,60,' + (hf * 0.07) + ')'; ctx.fillRect(0, 0, W, H);
   }
 
+  // 天劫天象（屏幕层）：妖潮狂涌 / 禁疗血雾 / 落雷雷云 / 渡劫雷劫
+  if (S.phase === 'playing' && S.tianjie){
+    if (S.tianjie.kind === 'surge') drawSurgeSky(W, H);
+    else if (S.tianjie.kind === 'fog') drawFogSky(W, H);
+    else if (S.tianjie.kind === 'thunder') drawTribSky(W, H, 0.55);
+  }
+  if (S.trib) drawTribSky(W, H, 1);
+
   if (S.joy.active && S.phase === 'playing') drawJoystick();
 
   // 残血心跳红边
@@ -4606,6 +4829,150 @@ function render(){
     rg2.addColorStop(1, 'rgba(235,40,60,' + (pulse * 1.6) + ')');
     ctx.fillStyle = rg2; ctx.fillRect(0, 0, W, H);
   }
+}
+
+/* ---------- 11.2b 天劫天象（屏幕层特效） ---------- */
+// 天劫 · 妖潮狂涌：四野血色潮涌、妖潮卷须、妖焰升腾
+function drawSurgeSky(W, H){
+  const t = S.time;
+  ctx.save();
+  const pulse = 0.5 + 0.5 * Math.sin(t * 3.4);
+  // 四周潮压：边缘血色向内收
+  const rg = ctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.30, W/2, H/2, Math.max(W,H)*0.74);
+  rg.addColorStop(0, 'rgba(120,10,30,0)');
+  rg.addColorStop(0.72, 'rgba(160,16,42,' + (0.12 + 0.11 * pulse) + ')');
+  rg.addColorStop(1, 'rgba(104,6,28,' + (0.48 + 0.16 * pulse) + ')');
+  ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+
+  // 三层潮纹：自下而上推进的赤色浪头
+  ctx.globalCompositeOperation = 'lighter';
+  const wn0 = W < 640 ? 2 : 3;
+  for (let k = 0; k < wn0; k++){
+    const ph = (t * (0.16 + k * 0.05) + k * 0.33) % 1;
+    const baseY = H * (1.06 - ph * 0.28);
+    const amp = 16 + k * 8;
+    ctx.beginPath();
+    ctx.moveTo(0, H + 4);
+    for (let x = 0; x <= W; x += 28){
+      const y = baseY + Math.sin(x * 0.011 + t * (1.6 + k * 0.4) + k * 1.7) * amp + Math.sin(x * 0.027 - t * 2.1) * amp * 0.4;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, H + 4); ctx.closePath();
+    ctx.fillStyle = 'rgba(255,64,96,' + (0.075 + 0.06 * (1 - ph)) + ')';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,156,168,' + (0.22 * (1 - ph)) + ')';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  // 两侧妖潮卷须：自屏缘探入的赤黑触须
+  const tn0 = W < 640 ? 4 : 6;
+  for (let i = 0; i < tn0; i++){
+    const side = i % 2 ? 1 : -1;
+    const y0 = H * (0.14 + (i * 0.137) % 0.74), ph = t * (0.5 + (i % 3) * 0.15) + i * 1.9;
+    const reach = (0.11 + 0.05 * Math.sin(ph)) * W;
+    const x0 = side < 0 ? 0 : W, x1 = x0 + side * reach;
+    const cx = x0 + side * reach * 0.5, cy = y0 + Math.sin(ph) * 34;
+    const g2 = ctx.createLinearGradient(x0, y0, x1, y0);
+    g2.addColorStop(0, 'rgba(255,50,84,0.38)');
+    g2.addColorStop(1, 'rgba(255,50,84,0)');
+    ctx.strokeStyle = g2; ctx.lineWidth = 3 + (i % 3) * 2.2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(cx, cy, x1, y0 + Math.sin(ph + 1) * 18); ctx.stroke();
+  }
+
+  // 妖焰余烬：自下而上飘升
+  const en0 = W < 640 ? 10 : 20;
+  for (let i = 0; i < en0; i++){
+    const sp = 46 + (i % 5) * 24;
+    const x = ((i * 197 + 40) % W) + Math.sin(t * 1.7 + i * 2.1) * 26;
+    const y = H + 20 - ((t * sp + (i * 97) % (H + 40)) % (H + 40));
+    const a = 0.24 + 0.22 * Math.sin(t * 5.2 + i * 1.3);
+    if (a > 0.02) drawGlow(x, y, 5 + (i % 4) * 2.4, i % 3 === 0 ? '#ffb0a0' : '#ff4d70', a);
+  }
+  ctx.restore();
+}
+
+// 天劫 · 禁疗血雾：紫绿毒瘴压城、浮游孢子、禁疗压边
+function drawFogSky(W, H){
+  const t = S.time;
+  ctx.save();
+  // 薄层整体染色：上紫下绿
+  const lg = ctx.createLinearGradient(0, 0, 0, H);
+  lg.addColorStop(0, 'rgba(104,46,162,' + (0.16 + 0.04 * Math.sin(t * 1.3)) + ')');
+  lg.addColorStop(0.55, 'rgba(70,44,120,0.07)');
+  lg.addColorStop(1, 'rgba(40,112,86,' + (0.15 + 0.04 * Math.cos(t * 1.1)) + ')');
+  ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
+
+  // 八团大瘴气：缓慢横移 + 呼吸
+  const cols = ['#7a3fc0', '#3f9a7a', '#8a3f8f', '#4a8f9a'];
+  const bn0 = W < 640 ? 5 : 8;
+  for (let i = 0; i < bn0; i++){
+    const dir = i % 2 ? 1 : -1;
+    const span = W + 560;
+    const x = ((i * 211 + t * (13 + (i % 4) * 5) * dir) % span + span) % span - 280;
+    const y = H * (0.2 + ((i * 0.37) % 0.62)) + Math.sin(t * 0.35 + i * 1.4) * 44;
+    const sz = 340 + (i % 3) * 110;
+    const a = 0.15 + 0.05 * Math.sin(t * 0.9 + i * 1.7);
+    ctx.globalAlpha = Math.max(0.04, a);
+    ctx.drawImage(glowSprite(cols[i % 4]), x - sz / 2, y - sz / 2, sz, sz);
+  }
+  ctx.globalAlpha = 1;
+
+  // 浮游孢子（紫 / 绿交替）
+  const sp0 = W < 640 ? 10 : 16;
+  for (let i = 0; i < sp0; i++){
+    const x = ((i * 173 + t * (9 + i % 4 * 4)) % (W + 60)) - 30 + Math.sin(t * 0.8 + i) * 22;
+    const y = ((i * 131 + t * 16) % (H + 40)) - 20;
+    drawGlow(x, y, 9 + (i % 3) * 4, i % 2 ? '#b98cff' : '#7ce0b0', 0.16 + 0.14 * Math.sin(t * 2.6 + i * 1.9));
+  }
+
+  // 四周“禁疗”压边：紫绿双色
+  const rg = ctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.34, W/2, H/2, Math.max(W,H)*0.72);
+  rg.addColorStop(0, 'rgba(60,20,90,0)');
+  rg.addColorStop(0.75, 'rgba(74,28,104,0.12)');
+  rg.addColorStop(1, 'rgba(26,54,62,' + (0.48 + 0.09 * Math.sin(t * 1.6)) + ')');
+  ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+// 天劫 · 雷云压顶（k=1 渡劫雷罚 / k=0.55 落雷波）：墨紫雷云 + 电光闪白
+function drawTribSky(W, H, k){
+  const t = S.time;
+  let flash = 0;
+  for (const f of S.effects){
+    if (f.kind !== 'thunder') continue;
+    if (f.done && f.life > 0) flash = Math.max(flash, clamp(f.life / 0.3, 0, 1));
+    else if (!f.done) flash = Math.max(flash, 0.12);
+  }
+  ctx.save();
+  // 压暗天幕
+  const rg = ctx.createRadialGradient(W/2, H*0.42, Math.min(W,H)*0.2, W/2, H/2, Math.max(W,H)*0.78);
+  rg.addColorStop(0, 'rgba(20,10,40,' + (0.16 * k) + ')');
+  rg.addColorStop(0.66, 'rgba(26,12,52,' + (0.34 * k) + ')');
+  rg.addColorStop(1, 'rgba(8,4,20,' + (0.62 * k) + ')');
+  ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+
+  // 顶部滚动的雷云（窄屏少画两团，保帧率）
+  const cn0 = W < 640 ? 3 : 5;
+  for (let i = 0; i < cn0; i++){
+    const span = W + 500;
+    const x = ((i * 269 + t * (10 + i * 3)) % span + span) % span - 250;
+    const y = -40 + Math.sin(t * 0.4 + i * 1.3) * 18 + (i % 2) * 46;
+    const sz = 380 + (i % 3) * 90;
+    ctx.globalAlpha = (0.26 + 0.07 * Math.sin(t * 1.1 + i)) * k;
+    ctx.drawImage(glowSprite(i % 2 ? '#5a3c9c' : '#3a2a72'), x - sz / 2, y - sz / 2, sz, sz);
+  }
+  ctx.globalAlpha = 1;
+
+  // 电光：顶部泛白
+  if (flash > 0.02){
+    const fg = ctx.createLinearGradient(0, 0, 0, H);
+    fg.addColorStop(0, 'rgba(224,210,255,' + (0.28 * flash * k) + ')');
+    fg.addColorStop(0.55, 'rgba(180,160,255,' + (0.06 * flash * k) + ')');
+    fg.addColorStop(1, 'rgba(120,100,220,0)');
+    ctx.fillStyle = fg; ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
 }
 
 /* ---------- 11.3 灵气晶石 / 粒子 / 飘字 ---------- */
@@ -6740,7 +7107,10 @@ function updateHUD(){
   }
 
   const tEl = $('timer');
-  if (isBossWave()){
+  if (S.trib){
+    tEl.textContent = '雷劫 ' + Math.max(0, Math.ceil(S.trib.t));
+    tEl.classList.add('warn');
+  } else if (isBossWave()){
     tEl.textContent = S.boss ? '妖王' : '已退';
     tEl.classList.add('warn');
   } else {
@@ -6749,11 +7119,17 @@ function updateHUD(){
   }
   {
     let wt = `第 ${S.wave} 波妖潮 · 无尽`;
-    if (S.tianjie){
+    let wc = '';
+    if (S.trib){
+      wt = '渡劫飞升 · 撑过 ' + Math.max(0, Math.ceil(S.trib.t)) + ' 息雷劫';
+      wc = '#ffe27a';
+    } else if (S.tianjie){
       const tn = ({ thunder:'五行落雷', surge:'妖潮狂涌', fog:'禁疗血雾' })[S.tianjie.kind] || '天劫';
       wt = `第 ${S.wave} 波 · 天劫·${tn}`;
+      wc = S.tianjie.kind === 'surge' ? '#ff8d9c' : (S.tianjie.kind === 'fog' ? '#cfa8ff' : '#ffe27a');
     } else if (isBossWave() && S.bossRage > 0) wt = `第 ${S.wave} 波 · 妖王狂暴 ×${S.bossRage}`;
     $('waveTxt').textContent = wt;
+    $('waveTxt').style.color = wc;
   }
 
   const bb = $('bossBar');
@@ -6805,6 +7181,7 @@ function showBanner(text){
 }
 
 function startRun(mode, starterId){
+  ensureDaoguo();                       // 未择道果就再战：天道自选其一，不丢奖励
   S.mode = 'endless';
   resetRun();
   if (starterId && WEAPONS[starterId]){
@@ -6817,7 +7194,7 @@ function startRun(mode, starterId){
   }
   $('overlayPick').classList.add('hidden');
   $('overlayStart').classList.remove('under');
-  S.gold = RULESET.startGold + 5 * (META.goldLv || 0);   // 灵石机缘
+  S.gold = RULESET.startGold + 5 * (META.goldLv || 0) + 10 * daoguo('wealth');   // 灵石机缘 + 聚宝道果
   S.phase = 'playing';
   $('overlayStart').classList.add('hidden');
   $('overlayEnd').classList.add('hidden');
@@ -6826,7 +7203,7 @@ function startRun(mode, starterId){
   $('overlayWave').classList.add('hidden');
   $('hud').classList.remove('hidden');
   lastBuildKey = '';
-  showBanner('第 1 波妖潮' + (isEndless() ? ' · 无尽' : ''));
+  showBanner('第 1 波妖潮' + (META.ascend ? ' · 第 ' + (META.ascend + 1) + ' 世重修' : (isEndless() ? ' · 无尽' : '')));
   const tip = $('tip');
   tip.classList.add('on');
   clearTimeout(window.__tipT);
@@ -6843,7 +7220,8 @@ function pauseGame(){
   S.joy.active = false; S.joy.id = null; S.joy.dx = 0; S.joy.dy = 0;
   $('pauseBrief').innerHTML =
     `第 <b>${S.wave}</b> 波 · 斩妖 <b>${S.kills}</b> · 境界 <b>${S.level}</b> · 灵石 <b>${S.gold}</b><br>
-     <span style="font-size:12px;color:#9db8ae">所修：${equippedText()}</span>`;
+     <span style="font-size:12px;color:#9db8ae">所修：${equippedText()}</span>` +
+    (daoguoText() ? `<br><span style="font-size:12px;color:#f2d28c">道果：${daoguoText()}</span>` : '');
   $('overlayPause').classList.remove('hidden');
 }
 function resumeGame(){
@@ -6903,16 +7281,18 @@ function causeHTML(){
 
 function endRun(win){
   if (S.phase === 'result') return;
+  const inTrib = !!S.trib;
+  S.trib = null; S.daoguoOffers = []; S.daoguoPicked = '';
   S.phase = 'result';
-  S.result = { mode:S.mode, win, wave:S.wave, time:S.time, kills:S.kills, level:S.level, dmg:S.damageDealt };
+  S.result = { mode:S.mode, win, trib:inTrib, wave:S.wave, time:S.time, kills:S.kills, level:S.level, dmg:S.damageDealt };
   const gain = Math.max(0, Math.floor(S.wave + S.kills / 50 + S.level / 2 + S.gold / 100));
   S.result.xianyuan = gain;
   META.runs = (META.runs || 0) + 1;
   addXianyuan(gain);
-  $('verdict').textContent = win ? '飞 升' : '道 消 身 陨';
+  $('verdict').textContent = win ? '飞 升' : (inTrib ? '渡 劫 失 败' : '道 消 身 陨');
   $('verdict').className = 'verdict ' + (win ? 'win' : 'lose');
   $('verdictSub').textContent = win ? '幽冥魔尊伏诛 · 得证长生'
-    : (isEndless() ? `无尽妖潮 · 止步第 ${S.wave} 波` : `止步第 ${S.wave} 波 · 再来一世`);
+    : (inTrib ? `雷劫之下未能撑过 · 止步第 ${S.wave} 波` : (isEndless() ? `无尽妖潮 · 止步第 ${S.wave} 波` : `止步第 ${S.wave} 波 · 再来一世`));
   $('endWave').textContent = S.wave + ' 波';
   $('endKill').textContent = S.kills;
   $('endLv').textContent = S.level;
@@ -7264,7 +7644,10 @@ function refreshMetaUI(){
   if (ml){
     const total = Object.keys(WEAPONS).length;
     const unlocked = Object.keys(WEAPONS).filter(id => weaponUnlocked(id)).length;
-    ml.innerHTML = '仙缘 <b>' + META.xianyuan + '</b> · 可作起手 ' + unlocked + '/' + total + ' 门 · 初始灵石 +' + (5 * (META.goldLv || 0)) + ' · 已入仙途 ' + (META.runs || 0) + ' 次';
+    const dgT = daoguoText();
+    ml.innerHTML = '仙缘 <b>' + META.xianyuan + '</b> · 可作起手 ' + unlocked + '/' + total + ' 门 · 初始灵石 +' + (5 * (META.goldLv || 0) + 10 * daoguo('wealth')) + ' · 已入仙途 ' + (META.runs || 0) + ' 次' +
+      (META.ascend ? ' · 飞升 <b>' + META.ascend + '</b> 次' : '') +
+      (dgT ? '<br><span style="color:#f2d28c">道果：' + dgT + '</span>' : '');
   }
 }
 
@@ -7347,6 +7730,8 @@ $('btnPickBack').addEventListener('click', () => {
 $('btnEndless').addEventListener('click', () => openPick());   // 不再要求先上传画像：默认青衫小修士直接开打
 $('btnAgain').addEventListener('click', () => startRun('endless', S.startWeapon || 'blade'));
 $('btnChange').addEventListener('click', () => {
+  ensureDaoguo();
+  $('overlayTrib').classList.add('hidden');
   $('overlayEnd').classList.add('hidden');
   S.phase = 'menu';
   bgmMenu();
@@ -7356,10 +7741,19 @@ $('btnChange').addEventListener('click', () => {
   openPick();
 });
 $('btnNextWave').addEventListener('click', nextWave);
+$('btnAscend').addEventListener('click', openTribConfirm);
+$('btnTribGo').addEventListener('click', beginTribulation);
+$('btnTribCancel').addEventListener('click', () => { $('overlayTrib').classList.add('hidden'); });
+$('endExtra').addEventListener('click', e => {
+  const el = e.target && e.target.closest ? e.target.closest('.dgCard') : null;
+  if (el) pickDaoguo(+el.dataset.dg);
+});
 $('btnReroll').addEventListener('click', rerollOffers);
 $('btnInsight').addEventListener('click', buyInsight);
 $('btnShopRefresh').addEventListener('click', refreshShop);
 $('btnHome').addEventListener('click', () => {
+  ensureDaoguo();
+  $('overlayTrib').classList.add('hidden');
   S.phase = 'menu';
   bgmMenu();
   refreshBest();
@@ -7712,6 +8106,11 @@ window.__test = {
     let p = 0; for (let i=0;i<AUDIO.anBuf.length;i++) p = Math.max(p, Math.abs(AUDIO.anBuf[i]));
     return +p.toFixed(4);
   },
+  trib(){ return S.trib ? { t:+S.trib.t.toFixed(2), total:S.trib.total, count:S.trib.count, enemies:S.enemies.length } : null; },
+  tribStart(){ beginTribulation(); return !!S.trib; },
+  tribWin(){ if (S.trib){ S.trib = null; ascendSuccess(); } return S.phase; },
+  daoguoPick(i){ pickDaoguo(i === undefined ? 0 : i); return Object.assign({}, META.daoguo); },
+  daoguoOffers(){ return (S.daoguoOffers || []).slice(); },
   sfxList(){ return Object.keys(SFX_DEF); },
   play(kind, x, y){ sfx(kind, x, y); return AUDIO.played; },
   wtgt(){
