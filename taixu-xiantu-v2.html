@@ -457,6 +457,12 @@
     .wvColTitle{font-size:11px}
   }
 
+  /* —— 音律设置（音量滑杆，开局 / 暂停共用） —— */
+  .volMix{display:flex;gap:14px;justify-content:center;align-items:center;flex-wrap:wrap;margin:2px auto 12px;padding:8px 16px;border-radius:14px;background:rgba(8,25,27,.55);border:1px solid rgba(242,210,140,.16);max-width:600px}
+  .volMix label{display:flex;align-items:center;gap:6px;font-size:12px;color:#a9c9bd;letter-spacing:1px;white-space:nowrap}
+  .volMix input.vol{width:76px;height:18px;accent-color:#f2d28c;cursor:pointer}
+  #overlayPause .volMix{margin-top:0;margin-bottom:16px;background:rgba(6,22,24,.5)}
+  @media (max-width:560px){ .volMix{gap:6px 10px;padding:6px 10px} .volMix input.vol{width:56px} .volMix label{font-size:11px} }
 </style>
 </head>
 <body>
@@ -485,7 +491,7 @@
     <div id="bossBar"><div class="name" id="bossName">BOSS</div><div class="bar"><i id="bossFill"></i></div></div>
     <div class="banner" id="banner"></div>
     <div id="buildRow"></div>
-    <div id="tip">拖动屏幕 / WASD 御风而行 · 神通自动御敌 · 走近汲取灵气</div>
+    <div id="tip">拖动屏幕 / WASD 御风而行 · 神通自动御敌 · 走近汲取灵气 · M 静音</div>
   </div>
 
   <!-- ===== 起手神通（三选一；其余以仙缘解锁） ===== -->
@@ -520,6 +526,12 @@
     <div class="hintline">不用按攻击键 —— 飞剑与神通自行御敌，你只需踏云走位<br>拖动屏幕 或 WASD / 方向键 · 空格暂停</div>
     <div class="hintline" id="metaLine" style="margin-bottom:14px"></div>
 
+    <div class="volMix" aria-label="音律设置">
+      <label><span>仙乐</span><input class="vol" data-ch="music" type="range" min="0" max="100" step="1" aria-label="仙乐音量"></label>
+      <label><span>音效</span><input class="vol" data-ch="sfx" type="range" min="0" max="100" step="1" aria-label="音效音量"></label>
+      <label><span>天籁</span><input class="vol" data-ch="amb" type="range" min="0" max="100" step="1" aria-label="环境音量"></label>
+      <label><span>总音</span><input class="vol" data-ch="master" type="range" min="0" max="100" step="1" aria-label="总音量"></label>
+    </div>
     <div class="startFoot">
       <div class="avatarRow">
         <div class="avaPreview" id="avaPreview"><span id="avaPlaceholder">?</span><img id="avaImg" alt=""></div>
@@ -581,6 +593,12 @@
       <button class="btn ghost small" id="btnAvatar2">更换主角画像</button>
       <button class="btn ghost small" id="btnMute">仙乐：开</button>
       <button class="btn ghost small" id="btnLB3">仙途榜</button>
+    </div>
+    <div class="volMix" aria-label="音律设置">
+      <label><span>仙乐</span><input class="vol" data-ch="music" type="range" min="0" max="100" step="1" aria-label="仙乐音量"></label>
+      <label><span>音效</span><input class="vol" data-ch="sfx" type="range" min="0" max="100" step="1" aria-label="音效音量"></label>
+      <label><span>天籁</span><input class="vol" data-ch="amb" type="range" min="0" max="100" step="1" aria-label="环境音量"></label>
+      <label><span>总音</span><input class="vol" data-ch="master" type="range" min="0" max="100" step="1" aria-label="总音量"></label>
     </div>
     <div class="row">
       <button class="btn" id="btnResume">继 续</button>
@@ -1158,209 +1176,951 @@ function enemyHpScale(){
 function enemyDmgScale(){ const w = S.wave - 1; return 1 + 0.10*w + 0.002*w*w; }
 
 /* =========================================================
-   4. 音效
+   4. 音律 · 游戏音频系统（纯 WebAudio 实时合成，零外部素材）
+   ---------------------------------------------------------
+   4.1 混音：master → 限幅压缩 → 输出
+             ├─ music(仙乐) → 低血低通 → 发送混响
+             ├─ sfx(战斗音效) → 发送混响
+             ├─ ui(界面)      → 发送混响
+             └─ amb(天籁)     → 发送混响
+   4.2 合成音色：tone / noise / pluck(古筝) / bell(钟磬) /
+                 flute(竹笛) / drum / snare / hat / gong
+   4.3 事件表：每个音效 = 冷却 + 优先级 + 时长 + 合成配方
+   4.4 声部预算：超限时高优先级抢占最弱声部（低优先级直接丢弃）
+   4.5 空间化：世界坐标 → 声像 / 距离衰减 / 远距低通
+   4.6 自适应配乐：分层 stem + 强度参数 + 小节线切层 + BOSS 变速
+   4.7 环境声：云海长风 + 远山晚钟
+   4.8 设置：music / sfx / amb / master 音量，M 键静音，localStorage
    ========================================================= */
 let actx = null;
-// A 小调五声音阶（A C D E G）：和 BGM 的 Am-F-C-G 都不打架
+
+/* ---------- 4.0 调性与小工具 ---------- */
+// A 小调五声音阶（A C D E G）：全游戏统一调性，音效与配乐同调、互不打架
 const PENTA = [0, 3, 5, 7, 10];
 function pentaHz(step){
   const i = ((step % PENTA.length) + PENTA.length) % PENTA.length;
   const oct = Math.floor(step / PENTA.length);
   return 440 * Math.pow(2, (57 + PENTA[i] + 12*oct - 69) / 12);   // 从 A3 往上
 }
-function sfxNoise(t, hz, dur, vol, q){
-  if (!BGM.noise) return;
-  const src = actx.createBufferSource(); src.buffer = BGM.noise;
-  const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = hz; f.Q.value = q || 1.3;
-  const g = actx.createGain();
-  g.gain.setValueAtTime(vol, t);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  src.connect(f); f.connect(g); g.connect(actx.destination);
-  src.start(t); src.stop(t + dur + 0.01);
-}
-let lastKillT = 0;
-// 把音效往 BGM 的十六分格点上贴一下（最多等 45ms），听起来就像打击乐的一部分
-function beatAlign(t){
-  if (!BGM.playing || !BGM.nextT) return t;
-  const grid = 60 / (BGM.boss ? 150 : 132) / 4;
-  const d = (((BGM.nextT - t) % grid) + grid) % grid;
-  return d <= 0.045 ? t + d : t;
-}
-
-function sfx(kind){
-  if (S.muted) return;
-  try{
-    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    if (actx.state === 'suspended') actx.resume();
-    if (!BGM.noise){ try { bgmInit(); } catch(e){} }
-    const t = actx.currentTime;
-    // 枪声 / 命中：噪声瞬态，机械感，不跟 BGM 抢音高
-    if (kind === 'shoot'){
-      if (t - (sfx.lastShoot || 0) < 0.028) return;
-      sfx.lastShoot = t;
-      sfxNoise(t, 2600, 0.035, 0.020, 1.1); return;
-    }
-    if (kind === 'hit'){ sfxNoise(t, 1500, 0.03, 0.016, 0.9); return; }
-    // 击杀：五声音阶短音，连击越高音越高，落在 BGM 的调上
-    if (kind === 'kill' || kind === 'killBig'){
-      if (t - lastKillT < 0.022) return;
-      lastKillT = t;
-      const big = kind === 'killBig';
-      const step = Math.min(9, Math.floor((S.combo || 0) / 4));
-      const f = pentaHz(step + (big ? -3 : 0)) * (big ? 0.5 : 1);
-      const tq = beatAlign(t);          // 卡在鼓点上
-      const o = actx.createOscillator(), g = actx.createGain();
-      o.type = 'triangle';
-      o.frequency.setValueAtTime(f, tq);
-      o.frequency.exponentialRampToValueAtTime(f * (big ? 0.7 : 0.94), tq + (big ? 0.16 : 0.055));
-      g.gain.setValueAtTime(0.0001, tq);
-      g.gain.exponentialRampToValueAtTime(big ? 0.062 : 0.032, tq + 0.004);
-      g.gain.exponentialRampToValueAtTime(0.0001, tq + (big ? 0.2 : 0.07));
-      o.connect(g); g.connect(actx.destination);
-      o.start(tq); o.stop(tq + (big ? 0.22 : 0.09));
-      sfxNoise(tq, big ? 900 : 1900, big ? 0.09 : 0.03, big ? 0.045 : 0.012, 1.0);
-      return;
-    }
-    const o = actx.createOscillator(), g = actx.createGain();
-    o.connect(g); g.connect(actx.destination);
-    let f0 = 440, f1 = 220, dur = 0.08, type = 'square', vol = 0.03;
-    if (kind === 'boom')  { f0=170; f1=45; dur=0.3; type='sawtooth'; vol=0.07; }
-    if (kind === 'hurt')  { f0=160; f1=60; dur=0.22; type='sawtooth'; vol=0.07; }
-    if (kind === 'gem')   { f0=pentaHz(7); f1=pentaHz(9); dur=0.05; type='sine'; vol=0.016; }
-    if (kind === 'eshot') { sfxNoise(t, 700, 0.1, 0.022, 1.6); return; }
-    if (kind === 'level') { f0=pentaHz(2); f1=pentaHz(7); dur=0.3; type='triangle'; vol=0.05; }
-    if (kind === 'boss')  { f0=90; f1=40; dur=0.7; type='sawtooth'; vol=0.09; }
-    if (kind === 'coin')  { f0=pentaHz(9); f1=pentaHz(12); dur=0.06; type='sine'; vol=0.018; }
-    if (kind === 'clear') { f0=pentaHz(5); f1=pentaHz(10); dur=0.24; type='sine'; vol=0.045; }
-    o.type = type;
-    o.frequency.setValueAtTime(f0, t);
-    o.frequency.exponentialRampToValueAtTime(Math.max(30,f1), t+dur);
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
-    o.start(t); o.stop(t+dur+0.02);
-  }catch(e){}
-}
-
-/* ---------- 战斗 BGM：WebAudio 实时合成，无外部音频文件 ---------- */
-const BGM = { playing:false, step:0, nextT:0, timer:null, boss:false, master:null, noise:null, vol:0.42 };
 const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+function rnd(a, b){ return a + Math.random() * (b - a); }
+function pickOne(arr){ return arr[(Math.random() * arr.length) | 0]; }
 
-function bgmInit(){
-  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-  if (actx.state === 'suspended') actx.resume();
-  if (BGM.master) return;
+const AUDIO_KEY = 'taixu_audio_v1';
+const AUDIO = {
+  ready:false, muted:false,
+  vol:{ master:0.90, music:0.60, sfx:0.85, amb:0.55 },
+  buses:null, noiseBuf:null, noiseBuf2:null,
+  voices:[], maxVoices:38, lastT:Object.create(null),
+  listener:{ x:0, y:0 },
+  hpFilter:0, ambWind:null, ambT:12,
+  played:0, skipped:0, stolen:0, errors:0
+};
+
+function audioLoad(){
+  try {
+    const o = JSON.parse(localStorage.getItem(AUDIO_KEY) || 'null');
+    if (o && typeof o === 'object'){
+      if (o.vol) for (const k in AUDIO.vol) if (typeof o.vol[k] === 'number') AUDIO.vol[k] = clamp(o.vol[k], 0, 1);
+      AUDIO.muted = !!o.muted;
+    }
+  } catch(e){}
+  S.muted = AUDIO.muted;
+}
+function audioSave(){
+  try { localStorage.setItem(AUDIO_KEY, JSON.stringify({ vol:AUDIO.vol, muted:AUDIO.muted })); } catch(e){}
+}
+audioLoad();
+
+/* ---------- 4.1 混音台 ---------- */
+function makeIR(dur, decay){
+  // 程序生成的“洞天”脉冲响应：预延迟 + 指数衰减噪声 + 初期反射
+  const sr = actx.sampleRate, n = Math.floor(sr * dur);
+  const buf = actx.createBuffer(2, n, sr);
+  for (let ch = 0; ch < 2; ch++){
+    const d = buf.getChannelData(ch);
+    const pre = Math.floor(sr * 0.012);
+    for (let i = pre; i < n; i++){
+      const t = (i - pre) / (n - pre);
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, decay);
+    }
+    const taps = ch ? [0.031, 0.057, 0.093, 0.131] : [0.027, 0.061, 0.089, 0.143];
+    for (const tp of taps){
+      const idx = Math.floor(tp * sr);
+      if (idx < n) d[idx] += (tp * 7919 % 1 < 0.5 ? -1 : 1) * 0.4 * Math.pow(1 - tp / dur, decay);
+    }
+  }
+  return buf;
+}
+
+function audioInit(){
+  if (AUDIO.ready) return true;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  actx = new AC();
+  const b = {};
+
+  // 主限幅：把叠加瞬态压住，避免爆音；再进输出
   const comp = actx.createDynamicsCompressor();
-  comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 6;
-  comp.attack.value = 0.004; comp.release.value = 0.2;
-  comp.connect(actx.destination);
-  BGM.master = actx.createGain();
-  BGM.master.gain.value = S.muted ? 0 : BGM.vol;
-  BGM.master.connect(comp);
-  const n = Math.floor(actx.sampleRate * 0.35);
-  const buf = actx.createBuffer(1, n, actx.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
-  BGM.noise = buf;
+  comp.threshold.value = -12; comp.knee.value = 10; comp.ratio.value = 9;
+  comp.attack.value = 0.003; comp.release.value = 0.18;
+  // 补偿增益：限幅后统一抬 2.6dB，让整体响度贴近常见游戏混音，同时留足峰值余量
+  b.makeup = actx.createGain(); b.makeup.gain.value = 1.35;
+  comp.connect(b.makeup); b.makeup.connect(actx.destination);
+
+  b.master = actx.createGain();
+  b.master.gain.value = 0.0001;            // 初始化后淡入
+  b.master.connect(comp);
+
+  // 四路总线
+  const mkBus = () => { const g = actx.createGain(); g.gain.value = 1; g.connect(b.master); return g; };
+  b.music = mkBus(); b.sfx = mkBus(); b.ui = mkBus(); b.amb = mkBus();
+
+  // 混响（洞天回响）：程序 IR + 各总线发送量
+  b.reverb = actx.createConvolver();
+  b.reverb.buffer = makeIR(2.6, 2.3);
+  b.revIn = actx.createGain(); b.revIn.gain.value = 1;
+  b.revIn.connect(b.reverb); b.reverb.connect(b.master);
+  const send = (from, amt) => { const g = actx.createGain(); g.gain.value = amt; from.connect(g); g.connect(b.revIn); };
+  send(b.sfx, 0.15); send(b.ui, 0.10); send(b.amb, 0.40); send(b.music, 0.16);
+
+  // 配乐专用通道：内容 → 低血低通 → 用户音量 → 总线
+  b.musicLp = actx.createBiquadFilter();
+  b.musicLp.type = 'lowpass'; b.musicLp.frequency.value = 18000; b.musicLp.Q.value = 0.6;
+  b.musicOut = actx.createGain(); b.musicOut.gain.value = 1;
+  b.musicOut.connect(b.musicLp); b.musicLp.connect(b.music);
+
+  // 噪声素材：1.2s 白噪（循环）+ 0.35s 收尾脉冲
+  const sr = actx.sampleRate;
+  const mkNoise = (sec, fade) => {
+    const n = Math.floor(sr * sec), buf = actx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (fade ? 1 - i / n : 1);
+    return buf;
+  };
+  AUDIO.noiseBuf = mkNoise(1.2, false);
+  AUDIO.noiseBuf2 = mkNoise(0.35, true);
+  BGM.noise = AUDIO.noiseBuf2;
+
+  AUDIO.buses = b;
+  AUDIO.ready = true;
+  AUDIO.maxVoices = (window.innerWidth < 760 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '')) ? 28 : 40;
+  audioApply(true);
+  musicInit();
+  ambInit();
+  if (actx.state === 'suspended'){ try { actx.resume(); } catch(e){} }
+  return true;
 }
 
-function bKick(t, v){
-  const o = actx.createOscillator(), g = actx.createGain();
-  o.type = 'sine';
-  o.frequency.setValueAtTime(150, t);
-  o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
-  g.gain.setValueAtTime(v, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-  o.connect(g); g.connect(BGM.master); o.start(t); o.stop(t + 0.26);
-}
-function bNoiseHit(t, v, hz, dur, bp){
-  const s2 = actx.createBufferSource(); s2.buffer = BGM.noise;
-  const f = actx.createBiquadFilter();
-  f.type = bp ? 'bandpass' : 'highpass'; f.frequency.value = hz; if (bp) f.Q.value = 1.4;
-  const g = actx.createGain();
-  g.gain.setValueAtTime(v, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  s2.connect(f); f.connect(g); g.connect(BGM.master);
-  s2.start(t); s2.stop(t + dur + 0.02);
-}
-function bTone(t, f, dur, v, type, cutoff){
-  const o = actx.createOscillator(), g = actx.createGain();
-  o.type = type || 'sawtooth'; o.frequency.setValueAtTime(f, t);
-  let out = o;
-  if (cutoff){
-    const lp = actx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = cutoff; lp.Q.value = 4;
-    o.connect(lp); out = lp;
+function audioApply(fadeIn){
+  if (!AUDIO.ready || !actx) return;
+  const t = actx.currentTime, v = AUDIO.vol, b = AUDIO.buses;
+  const on = AUDIO.muted ? 0 : 1;
+  if (fadeIn){
+    b.master.gain.setValueAtTime(0.0001, t);
+    b.master.gain.exponentialRampToValueAtTime(Math.max(0.0002, v.master * on), t + 0.35);
+  } else {
+    b.master.gain.setTargetAtTime(v.master * on, t, 0.03);
   }
+  b.music.gain.setTargetAtTime(v.music, t, 0.04);
+  b.sfx.gain.setTargetAtTime(v.sfx, t, 0.03);
+  b.ui.gain.setTargetAtTime(v.sfx, t, 0.03);
+  b.amb.gain.setTargetAtTime(v.amb, t, 0.06);
+}
+
+function audioSetMuted(m){
+  AUDIO.muted = !!m;
+  S.muted = AUDIO.muted;
+  audioApply();
+  audioSave();
+  audioSyncUI();
+}
+function bgmMute(m){ audioSetMuted(m); }     // 兼容旧调用名（全局静音）
+
+function audioSetVol(ch, v){
+  if (!(ch in AUDIO.vol)) return;
+  AUDIO.vol[ch] = clamp(v, 0, 1);
+  audioApply(); audioSave(); audioSyncUI();
+}
+function audioSyncUI(){
+  if (typeof document === 'undefined') return;
+  const els = document.querySelectorAll('input.vol[data-ch]');
+  for (const el of els){
+    const v = Math.round((AUDIO.vol[el.dataset.ch] || 0) * 100);
+    if (+el.value !== v) el.value = v;
+  }
+  const mb = document.getElementById('btnMute');
+  if (mb) mb.textContent = '仙乐：' + (AUDIO.muted ? '关' : '开');
+}
+
+/* ---------- 4.2 合成音色 ---------- */
+// 扫频振荡器：支持包络、滤波、颤音（cents）
+function tone(out, t, o){
+  const osc = actx.createOscillator(), g = actx.createGain();
+  osc.type = o.type || 'sine';
+  const f0 = Math.max(20, o.f0), f1 = Math.max(20, o.f1 === undefined ? o.f0 : o.f1);
+  osc.frequency.setValueAtTime(f0, t);
+  if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(f1, t + (o.bend || o.dur));
+  if (o.detune) osc.detune.setValueAtTime(o.detune, t);
+  let node = osc;
+  if (o.lp || o.hp || o.bp){
+    const f = actx.createBiquadFilter();
+    f.type = o.lp ? 'lowpass' : (o.hp ? 'highpass' : 'bandpass');
+    f.frequency.setValueAtTime(o.lp || o.hp || o.bp, t);
+    if (o.fEnd) f.frequency.exponentialRampToValueAtTime(Math.max(30, o.fEnd), t + o.dur);
+    f.Q.value = o.q === undefined ? 0.8 : o.q;
+    osc.connect(f); node = f;
+  }
+  const atk = Math.min(o.dur * 0.9, o.atk === undefined ? 0.004 : o.atk);
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(v, t + 0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  out.connect(g); g.connect(BGM.master);
-  o.start(t); o.stop(t + dur + 0.03);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0003, o.vol), t + Math.max(0.002, atk));
+  if (o.hold) g.gain.setValueAtTime(Math.max(0.0003, o.vol), t + o.hold);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
+  node.connect(g); g.connect(out);
+  osc.start(t); osc.stop(t + o.dur + 0.05);
+  if (o.vib){
+    const l = actx.createOscillator(), lg = actx.createGain();
+    l.frequency.value = o.vibHz || 5.2; lg.gain.value = o.vib;
+    l.connect(lg); lg.connect(osc.detune);
+    l.start(t); l.stop(t + o.dur + 0.05);
+  }
 }
 
-// A 小调上行进行：Am - F - C - G，一小节一个根音
-const BGM_ROOTS = [33, 29, 36, 31];
-const BGM_TRIAD = [0, 3, 7, 12];
+// 噪声脉冲：bandpass / highpass / lowpass，可扫频
+function noise(out, t, o){
+  const useLong = o.long || o.dur > 0.3;
+  const src = actx.createBufferSource();
+  src.buffer = useLong ? AUDIO.noiseBuf : AUDIO.noiseBuf2;
+  src.loop = !!useLong;
+  const f = actx.createBiquadFilter();
+  f.type = o.type || 'bandpass';
+  f.frequency.setValueAtTime(Math.max(30, o.hz), t);
+  if (o.hz1) f.frequency.exponentialRampToValueAtTime(Math.max(30, o.hz1), t + o.dur);
+  f.Q.value = o.q === undefined ? 1 : o.q;
+  const g = actx.createGain();
+  const atk = Math.min(o.dur * 0.9, o.atk === undefined ? 0.003 : o.atk);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0003, o.vol), t + Math.max(0.002, atk));
+  g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
+  src.connect(f); f.connect(g); g.connect(out);
+  src.start(t, 0); src.stop(t + o.dur + 0.05);
+}
 
-function bgmStep(step, t){
-  const bar = Math.floor(step / 16) % 4;
-  const s = step % 16;
+// 古筝 / 琵琶：三角波 + 少量锯齿，经快速收拢的低通，拨弦的“亮起—收暗”
+function pluck(out, t, f, dur, vol, bright){
+  const o1 = actx.createOscillator(), o2 = actx.createOscillator();
+  o1.type = 'triangle'; o2.type = 'sawtooth';
+  o1.frequency.setValueAtTime(f, t); o2.frequency.setValueAtTime(f * 1.004, t);
+  const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 1.3;
+  lp.frequency.setValueAtTime(Math.min(12000, f * (bright || 6)), t);
+  lp.frequency.exponentialRampToValueAtTime(Math.max(220, f * 1.6), t + dur * 0.65);
+  const g = actx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0003, vol), t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const g2 = actx.createGain(); g2.gain.value = 0.32;
+  o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(out);
+  o1.start(t); o2.start(t); o1.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+}
+
+// 钟 / 磬：正弦基音 + 非谐泛音，长尾
+function bell(out, t, f, dur, vol){
+  const parts = [[1, 1], [2.76, 0.34], [5.4, 0.15], [8.9, 0.06]];
+  for (let i = 0; i < parts.length; i++){
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(f * parts[i][0], t);
+    const d = dur * (1 - i * 0.16);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * parts[i][1]), t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + d + 0.05);
+  }
+}
+
+// 竹笛 / 箫：正弦主音 + 三角泛音 + 气声 + 颤音
+function flute(out, t, f, dur, vol, breath){
+  tone(out, t, { type:'sine', f0:f, dur, vol, atk: Math.min(0.14, dur * 0.3), vib: 7, vibHz: 5.1 });
+  tone(out, t, { type:'triangle', f0:f, dur, vol: vol * 0.32, atk: Math.min(0.1, dur * 0.25), detune: 6, lp: f * 3.2 });
+  noise(out, t, { dur: Math.min(0.2, dur), hz: f * 2.1, q: 1.6, vol: vol * (breath === undefined ? 0.5 : breath), atk: 0.04, type:'bandpass' });
+}
+
+// 鼓：下滑正弦腔体 + 鼓皮噪声
+function drum(out, t, f0, f1, dur, vol){
+  tone(out, t, { type:'sine', f0, f1, bend: dur * 0.7, dur, vol, atk: 0.002 });
+  noise(out, t, { dur: Math.min(0.12, dur), hz: f0 * 7, q: 0.8, vol: vol * 0.32, atk: 0.002 });
+}
+function snare(out, t, vol, hz){
+  noise(out, t, { type:'bandpass', hz: hz || 1900, q: 1.1, dur: 0.13, vol, atk: 0.002 });
+  tone(out, t, { type:'triangle', f0: 190, f1: 130, dur: 0.09, vol: vol * 0.5, atk: 0.002 });
+}
+function hat(out, t, vol){
+  noise(out, t, { type:'highpass', hz: 7200, dur: 0.04, vol, atk: 0.002, q: 0.7 });
+}
+// 铜锣：多个非谐分音错峰展开 + 噪声“镲边”
+function gong(out, t, vol, base){
+  const f = base || 98, ratios = [[1, 1], [1.48, 0.7], [2.13, 0.55], [2.71, 0.4], [3.51, 0.3], [4.63, 0.2]];
+  for (let i = 0; i < ratios.length; i++){
+    const r = ratios[i][0], a = ratios[i][1];
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f * r * 1.02, t);
+    o.frequency.exponentialRampToValueAtTime(f * r, t + 0.6);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * a), t + 0.02 + i * 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.9 + i * 0.28);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + 3.2);
+  }
+  noise(out, t, { type:'bandpass', hz: f * 6, hz1: f * 2.2, q: 0.9, dur: 1.1, vol: vol * 0.42, atk: 0.02 });
+}
+
+/* ---------- 4.3 事件表（事件名 → 冷却 / 优先级 / 时长 / 配方） ---------- */
+const SFX_DEF = {
+  /* —— 玩家神通开火：每门法宝一个辨识音 —— */
+  w_blade: { cd:0.03, prio:2, dur:0.26, fn(t, out){        // 御剑术：剑鸣
+    tone(out, t, { type:'triangle', f0:rnd(1850, 2100), f1:760, bend:0.08, dur:0.10, vol:0.05, atk:0.002, lp:5200, q:2.5 });
+    tone(out, t + 0.012, { type:'sine', f0:rnd(3100, 3400), f1:2500, bend:0.1, dur:0.13, vol:0.018, atk:0.004 });
+    noise(out, t, { type:'bandpass', hz:5400, hz1:2600, q:2.4, dur:0.07, vol:0.028, atk:0.002 });
+  } },
+  w_smg: { cd:0.05, prio:2, dur:0.16, fn(t, out){          // 灵符连珠：符纸破风
+    noise(out, t, { type:'bandpass', hz:rnd(2300, 2900), hz1:1000, q:1.8, dur:0.06, vol:0.034, atk:0.002 });
+    tone(out, t, { type:'sine', f0:pentaHz(5 + ((Math.random() * 3) | 0)), dur:0.05, vol:0.012, atk:0.003 });
+  } },
+  w_bolt: { cd:0.06, prio:2, dur:0.24, fn(t, out){         // 九霄神雷：电弧
+    tone(out, t, { type:'sawtooth', f0:rnd(240, 320), f1:90, dur:0.12, vol:0.04, atk:0.002, lp:2400, q:1.5 });
+    noise(out, t, { type:'highpass', hz:3600, dur:0.1, vol:0.03, atk:0.002, q:0.8 });
+    noise(out, t + 0.03, { type:'bandpass', hz:5200, dur:0.08, vol:0.022, atk:0.002, q:2 });
+  } },
+  w_boomer: { cd:0.07, prio:2, dur:0.3, fn(t, out){         // 玄光宝镜：镜面清响
+    bell(out, t, mtof(rnd(86, 88)), 0.26, 0.028);
+    noise(out, t, { type:'bandpass', hz:4200, hz1:6800, q:1.6, dur:0.09, vol:0.022, atk:0.01 });
+  } },
+  w_cannon: { cd:0.12, prio:2, dur:0.36, fn(t, out){        // 离火流星：闷炮出膛
+    tone(out, t, { type:'sine', f0:130, f1:46, bend:0.14, dur:0.22, vol:0.085, atk:0.002 });
+    noise(out, t, { type:'lowpass', hz:900, hz1:180, q:0.7, dur:0.2, vol:0.055, atk:0.003 });
+  } },
+  w_shotgun: { cd:0.06, prio:2, dur:0.24, fn(t, out){       // 冰魄针：碎冰飞散
+    noise(out, t, { type:'highpass', hz:4200, hz1:2600, dur:0.07, vol:0.045, atk:0.002, q:0.7 });
+    tone(out, t, { type:'triangle', f0:rnd(2800, 3200), f1:1500, dur:0.08, vol:0.02, atk:0.002 });
+    noise(out, t + 0.02, { type:'bandpass', hz:6800, q:2.5, dur:0.1, vol:0.018, atk:0.004 });
+  } },
+  w_flame: { cd:0.13, prio:2, dur:0.3, fn(t, out){          // 三昧真火：火舌呼啸（连续喷射被冷却限频成脉动）
+    noise(out, t, { type:'bandpass', hz:rnd(650, 850), hz1:320, q:0.8, dur:0.26, vol:0.045, atk:0.04 });
+    noise(out, t, { type:'highpass', hz:2400, dur:0.18, vol:0.012, atk:0.05 });
+  } },
+  w_missile: { cd:0.08, prio:2, dur:0.3, fn(t, out){        // 追魂剑魄：追风剑哨
+    noise(out, t, { type:'bandpass', hz:520, hz1:2600, q:2.4, dur:0.16, vol:0.035, atk:0.01 });
+    tone(out, t, { type:'triangle', f0:380, f1:980, bend:0.14, dur:0.16, vol:0.024, atk:0.01 });
+  } },
+  w_strike: { cd:0.09, prio:2, dur:0.34, fn(t, out){        // 万剑归宗：天剑下落
+    tone(out, t, { type:'sine', f0:2400, f1:520, bend:0.26, dur:0.3, vol:0.03, atk:0.03 });
+    noise(out, t, { type:'bandpass', hz:3000, hz1:900, q:2.2, dur:0.24, vol:0.018, atk:0.04 });
+  } },
+  w_spike: { cd:0.12, prio:2, dur:0.34, fn(t, out){         // 地脉石刺：地裂
+    tone(out, t, { type:'sine', f0:110, f1:42, bend:0.16, dur:0.24, vol:0.09, atk:0.002 });
+    noise(out, t, { type:'lowpass', hz:420, hz1:110, q:0.9, dur:0.22, vol:0.07, atk:0.004 });
+  } },
+  w_beam: { cd:0.1, prio:2, dur:0.26, fn(t, out){           // 太乙神光：神光贯射
+    tone(out, t, { type:'sawtooth', f0:rnd(620, 700), f1:560, dur:0.18, vol:0.03, atk:0.006, lp:3200, q:3 });
+    tone(out, t, { type:'sine', f0:rnd(1600, 1780), f1:1200, dur:0.2, vol:0.02, atk:0.006 });
+    noise(out, t, { type:'highpass', hz:5000, dur:0.12, vol:0.02, atk:0.01 });
+  } },
+  w_drain: { cd:0.16, prio:2, dur:0.3, fn(t, out){          // 青木长生：抽灵回旋
+    tone(out, t, { type:'sine', f0:170, f1:420, bend:0.24, dur:0.26, vol:0.028, atk:0.03 });
+    noise(out, t, { type:'bandpass', hz:420, hz1:980, q:3, dur:0.24, vol:0.03, atk:0.05 });
+  } },
+  w_rune: { cd:0.12, prio:2, dur:0.28, fn(t, out){          // 天罡符阵：刻符
+    tone(out, t, { type:'sine', f0:520, f1:760, bend:0.2, dur:0.24, vol:0.022, atk:0.04 });
+    noise(out, t, { type:'bandpass', hz:2800, hz1:3400, q:3.5, dur:0.22, vol:0.02, atk:0.05 });
+  } },
+  w_miasma: { cd:0.16, prio:2, dur:0.38, fn(t, out){        // 万毒瘴：毒气弥散
+    noise(out, t, { type:'bandpass', hz:880, hz1:460, q:0.9, dur:0.34, vol:0.042, atk:0.05 });
+    tone(out, t, { type:'sine', f0:150, f1:96, bend:0.3, dur:0.3, vol:0.03, atk:0.04 });
+  } },
+  w_nova: { cd:0.1, prio:2, dur:0.4, fn(t, out){            // 太阴寒潮：冰莲绽放
+    noise(out, t, { type:'highpass', hz:3400, hz1:1400, dur:0.26, vol:0.035, atk:0.006, q:0.6 });
+    tone(out, t, { type:'sine', f0:240, f1:90, bend:0.2, dur:0.26, vol:0.04, atk:0.004 });
+    bell(out, t, 1568, 0.3, 0.02);
+  } },
+
+  /* —— 命中 / 击杀 / 爆炸 —— */
+  hit: { cd:0.028, prio:2, dur:0.12, fn(t, out){
+    noise(out, t, { type:'bandpass', hz:rnd(2800, 3600), hz1:1800, q:2.4, dur:0.04, vol:0.026, atk:0.002 });
+    tone(out, t, { type:'triangle', f0:rnd(1200, 1500), f1:820, bend:0.04, dur:0.05, vol:0.016, atk:0.002 });
+  } },
+  kill: { cd:0.022, prio:3, dur:0.3, align:true, fn(t, out){     // 击杀：五声音阶拨弦，连斩越高音越高，贴 BGM 十六分格点
+    const step = Math.min(9, Math.floor((S.combo || 0) / 4));
+    const f = pentaHz(step + 3);
+    pluck(out, t, f, 0.22, 0.055, 7);
+    tone(out, t, { type:'sine', f0: f * 2, dur:0.12, vol:0.012, atk:0.003 });
+    noise(out, t, { type:'bandpass', hz:1900, q:1.1, dur:0.04, vol:0.02, atk:0.002 });
+  } },
+  killBig: { cd:0.05, prio:3, dur:0.5, align:true, fn(t, out){   // 精英击杀：沉一些的拨弦 + 低鼓
+    const f = pentaHz(1);
+    pluck(out, t, f, 0.45, 0.085, 6);
+    pluck(out, t + 0.02, f * 1.5, 0.32, 0.04, 5);
+    tone(out, t, { type:'sine', f0:120, f1:58, bend:0.18, dur:0.26, vol:0.07, atk:0.003 });
+    noise(out, t, { type:'bandpass', hz:700, hz1:400, q:0.9, dur:0.14, vol:0.05, atk:0.003 });
+  } },
+  boom: { cd:0.045, prio:3, dur:0.5, fn(t, out){            // 爆炸
+    tone(out, t, { type:'sine', f0:150, f1:40, bend:0.22, dur:0.36, vol:0.095, atk:0.003 });
+    noise(out, t, { type:'lowpass', hz:1400, hz1:120, q:0.8, dur:0.36, vol:0.085, atk:0.004 });
+    noise(out, t, { type:'bandpass', hz:2600, hz1:900, q:1.4, dur:0.1, vol:0.03, atk:0.002 });
+  } },
+  blast: { cd:0.04, prio:2, dur:0.3, fn(t, out){            // 轻量法术爆裂
+    noise(out, t, { type:'bandpass', hz:1500, hz1:480, q:1.2, dur:0.16, vol:0.04, atk:0.004 });
+    tone(out, t, { type:'sine', f0:520, f1:170, bend:0.12, dur:0.16, vol:0.03, atk:0.003 });
+  } },
+  eshot: { cd:0.07, prio:2, dur:0.26, fn(t, out){           // 敌方弹幕
+    noise(out, t, { type:'bandpass', hz:760, hz1:420, q:2, dur:0.14, vol:0.036, atk:0.01 });
+    tone(out, t, { type:'sawtooth', f0:190, f1:110, dur:0.13, vol:0.022, atk:0.008, lp:700, q:1.4 });
+  } },
+
+  /* —— 拾取 / 资源 —— */
+  gem: { cd:0.045, prio:2, dur:0.16, fn(t, out){            // 拾取灵气
+    const f = pentaHz(7 + ((Math.random() * 4) | 0));
+    tone(out, t, { type:'sine', f0:f, f1:f * 1.5, bend:0.05, dur:0.09, vol:0.022, atk:0.003 });
+    tone(out, t, { type:'triangle', f0:f * 2, dur:0.06, vol:0.007, atk:0.003 });
+  } },
+  coin: { cd:0.04, prio:2, dur:0.24, fn(t, out){            // 灵石
+    bell(out, t, rnd(2050, 2200), 0.14, 0.018);
+    bell(out, t + 0.035, rnd(2550, 2750), 0.16, 0.014);
+  } },
+
+  /* —— 玩家状态 —— */
+  hurt: { cd:0.12, prio:5, dur:0.42, fn(t, out){            // 受击：低频闷击 + 不协和短刺
+    tone(out, t, { type:'sawtooth', f0:rnd(190, 220), f1:62, bend:0.2, dur:0.28, vol:0.085, atk:0.003, lp:680, q:1.6 });
+    noise(out, t, { type:'lowpass', hz:600, hz1:200, q:0.8, dur:0.18, vol:0.06, atk:0.003 });
+    tone(out, t + 0.02, { type:'triangle', f0:233, dur:0.12, vol:0.028, atk:0.004 });
+  } },
+  level: { cd:0.15, prio:5, dur:1.1, fn(t, out){            // 悟道：古筝上行刮奏 + 钟磬 + 气声托底
+    for (let i = 0; i < 6; i++) pluck(out, t + i * 0.055, mtof(ARP_POOL[i + 3]), 0.55, 0.05 + i * 0.006, 7);
+    bell(out, t + 0.34, mtof(81), 0.9, 0.034);
+    bell(out, t + 0.36, mtof(88), 0.7, 0.018);
+    noise(out, t, { type:'bandpass', hz:800, hz1:3200, q:1.2, dur:0.6, vol:0.028, atk:0.15 });
+  } },
+  pick_card: { cd:0.1, prio:5, dur:0.6, fn(t, out){         // 悟道 / 购物确认
+    pluck(out, t, mtof(69), 0.4, 0.06, 6);
+    pluck(out, t + 0.05, mtof(74), 0.4, 0.05, 6);
+    bell(out, t + 0.08, mtof(81), 0.5, 0.026);
+  } },
+  ui_click: { cd:0.03, prio:5, dur:0.1, bus:'ui', fn(t, out){
+    tone(out, t, { type:'triangle', f0:rnd(820, 900), f1:640, bend:0.035, dur:0.06, vol:0.034, atk:0.002 });
+    noise(out, t, { type:'bandpass', hz:3000, q:2, dur:0.025, vol:0.014, atk:0.002 });
+  } },
+  ui_open: { cd:0.08, prio:5, dur:0.5, bus:'ui', fn(t, out){
+    noise(out, t, { type:'bandpass', hz:1100, hz1:2400, q:1.3, dur:0.16, vol:0.03, atk:0.02 });
+    bell(out, t + 0.06, mtof(76), 0.4, 0.02);
+  } },
+  ui_back: { cd:0.08, prio:5, dur:0.3, bus:'ui', fn(t, out){
+    pluck(out, t, mtof(64), 0.2, 0.04, 5);
+    pluck(out, t + 0.04, mtof(57), 0.26, 0.034, 5);
+  } },
+  ui_deny: { cd:0.15, prio:5, dur:0.22, bus:'ui', fn(t, out){
+    tone(out, t, { type:'triangle', f0:200, f1:140, dur:0.14, vol:0.045, atk:0.004, lp:600 });
+    noise(out, t, { type:'lowpass', hz:400, dur:0.09, vol:0.03, atk:0.004 });
+  } },
+
+  /* —— 波次 / BOSS / 天劫 —— */
+  clear: { cd:0.5, prio:4, dur:1.6, fn(t, out){             // 波次清场
+    bell(out, t, mtof(76), 1.2, 0.04);
+    bell(out, t + 0.12, mtof(81), 1.2, 0.032);
+    bell(out, t + 0.24, mtof(88), 1.0, 0.02);
+    noise(out, t, { type:'bandpass', hz:1200, hz1:3600, q:1, dur:0.7, vol:0.022, atk:0.2 });
+  } },
+  start: { cd:0.5, prio:5, dur:2.2, fn(t, out){             // 开局：锣 + 出鞘 + 拨弦
+    gong(out, t, 0.08, 110);
+    noise(out, t + 0.05, { type:'bandpass', hz:900, hz1:4200, q:1.4, dur:0.3, vol:0.04, atk:0.05 });
+    drum(out, t + 0.1, 140, 52, 0.3, 0.11);
+    pluck(out, t + 0.25, mtof(69), 0.7, 0.06, 7);
+    pluck(out, t + 0.31, mtof(76), 0.7, 0.05, 7);
+  } },
+  boss: { cd:0.6, prio:5, dur:2.6, fn(t, out){              // 妖王降临：大锣 + 低吼 + 战鼓三连
+    gong(out, t, 0.1, 82);
+    tone(out, t + 0.1, { type:'sawtooth', f0:78, f1:46, bend:0.9, dur:1.2, vol:0.07, atk:0.15, lp:340, q:2.4, detune:-12 });
+    tone(out, t + 0.1, { type:'sawtooth', f0:78, f1:46, bend:0.9, dur:1.2, vol:0.05, atk:0.15, lp:340, q:2.4, detune:14 });
+    for (let i = 0; i < 3; i++) drum(out, t + 0.25 + i * 0.32, 130, 58, 0.26, 0.1 + i * 0.02);
+    noise(out, t, { type:'highpass', hz:2600, dur:0.5, vol:0.02, atk:0.02 });
+  } },
+  boss_down: { cd:0.8, prio:5, dur:2.6, fn(t, out){         // 妖王伏诛：大锣 + 下坠 + 下行刮奏
+    gong(out, t, 0.1, 72);
+    tone(out, t, { type:'sine', f0:90, f1:34, bend:0.8, dur:1.2, vol:0.1, atk:0.01 });
+    noise(out, t, { type:'lowpass', hz:900, hz1:80, q:0.7, dur:1.0, vol:0.07, atk:0.01 });
+    for (let i = 0; i < 6; i++) pluck(out, t + 0.12 + i * 0.07, mtof(ARP_POOL[10 - i]), 0.5, 0.05, 7);
+  } },
+  treasure: { cd:0.4, prio:5, dur:1.4, fn(t, out){          // 妖王遗宝
+    noise(out, t, { type:'bandpass', hz:700, hz1:3000, q:1.1, dur:0.35, vol:0.03, atk:0.1 });
+    bell(out, t + 0.12, mtof(76), 1.1, 0.04);
+    bell(out, t + 0.2, mtof(81), 1.1, 0.035);
+    bell(out, t + 0.28, mtof(86), 1.0, 0.03);
+  } },
+  tianjie: { cd:0.8, prio:5, dur:1.8, fn(t, out){           // 天劫将临
+    gong(out, t, 0.065, 66);
+    tone(out, t, { type:'sawtooth', f0:58, f1:74, bend:1.2, dur:1.4, vol:0.05, atk:0.3, lp:300, q:2 });
+    bell(out, t + 0.1, mtof(69), 1.0, 0.022);
+  } },
+  thunder: { cd:0.12, prio:4, dur:1.2, fn(t, out){         // 五行落雷
+    noise(out, t, { type:'highpass', hz:2400, hz1:900, q:0.6, dur:0.22, vol:0.09, atk:0.002 });
+    noise(out, t + 0.02, { type:'lowpass', hz:520, hz1:70, q:0.8, dur:0.95, vol:0.085, atk:0.01 });
+    tone(out, t, { type:'sine', f0:76, f1:32, bend:0.5, dur:0.7, vol:0.09, atk:0.004 });
+    tone(out, t, { type:'sawtooth', f0:340, f1:70, bend:0.1, dur:0.16, vol:0.035, atk:0.002, lp:2000 });
+  } },
+  dash: { cd:0.4, prio:4, dur:0.95, fn(t, out){            // 血遁蓄势：0.75s 上行低吼（可听出“要冲了”）
+    tone(out, t, { type:'sawtooth', f0:52, f1:150, bend:0.72, dur:0.82, vol:0.075, atk:0.12, lp:420, q:2.2 });
+    noise(out, t, { type:'bandpass', hz:180, hz1:900, q:2.6, dur:0.74, vol:0.05, atk:0.3 });
+  } },
+  dash_go: { cd:0.2, prio:4, dur:0.45, fn(t, out){         // 血遁突进
+    noise(out, t, { type:'bandpass', hz:420, hz1:2100, q:1.6, dur:0.28, vol:0.075, atk:0.012 });
+    tone(out, t, { type:'sine', f0:150, f1:52, bend:0.16, dur:0.26, vol:0.075, atk:0.003 });
+  } },
+  rage: { cd:0.3, prio:4, dur:0.6, fn(t, out){             // 妖王狂暴
+    tone(out, t, { type:'sawtooth', f0:120, f1:70, bend:0.3, dur:0.42, vol:0.07, atk:0.02, lp:520, q:2.2, detune:-10 });
+    noise(out, t, { type:'bandpass', hz:520, hz1:260, q:1.6, dur:0.34, vol:0.05, atk:0.02 });
+  } },
+  death: { cd:0.8, prio:5, dur:2.8, fn(t, out){            // 兵解归尘
+    gong(out, t, 0.1, 58);
+    tone(out, t, { type:'sine', f0:84, f1:28, bend:1.2, dur:1.6, vol:0.1, atk:0.02 });
+    for (let i = 0; i < 6; i++) pluck(out, t + 0.18 + i * 0.1, mtof(ARP_POOL[9 - i]), 0.6, 0.05, 6);
+    noise(out, t + 0.1, { type:'lowpass', hz:500, hz1:90, dur:1.4, vol:0.04, atk:0.2 });
+  } },
+  ascend: { cd:0.8, prio:5, dur:2.8, fn(t, out){           // 渡劫功成
+    gong(out, t, 0.085, 123);
+    for (let i = 0; i < 7; i++) pluck(out, t + 0.1 + i * 0.075, mtof(ARP_POOL[2 + i]), 0.8, 0.05, 7);
+    bell(out, t + 0.55, mtof(81), 1.5, 0.036);
+    bell(out, t + 0.65, mtof(88), 1.4, 0.028);
+  } }
+};
+const SFX_ALIAS = { shoot:'w_blade', shootBlade:'w_blade', shootHeavy:'w_cannon', shootIce:'w_shotgun' };
+
+/* ---------- 4.4 声部预算与空间化 ---------- */
+function spatialOf(x, y){
+  const dx = x - AUDIO.listener.x, dy = y - AUDIO.listener.y;
+  const d = Math.hypot(dx, dy);
+  return {
+    pan: clamp(dx / 440, -0.85, 0.85),
+    gain: clamp(1 - d / 1100, 0.26, 1),
+    lp: d > 520 ? Math.max(1500, 9600 - (d - 520) * 9) : 18000
+  };
+}
+
+function killVoice(v){
+  try {
+    const now = actx.currentTime;
+    v.gain.gain.cancelScheduledValues(now);
+    v.gain.gain.setTargetAtTime(0.0001, now, 0.015);
+    setTimeout(() => { try { v.gain.disconnect(); } catch(e){} }, 140);
+  } catch(e){}
+}
+
+// 申请一个声部：返回该事件专属输出增益（挂在总线上）；超预算且抢不到则返回 null
+function allocVoice(prio, dur, bus, spatial){
+  if (!AUDIO.ready || !actx) return null;
+  const now = actx.currentTime, vs = AUDIO.voices;
+  for (let i = vs.length - 1; i >= 0; i--) if (vs[i].end <= now) vs.splice(i, 1);
+  if (vs.length >= AUDIO.maxVoices){
+    let li = -1, lp = 999;
+    for (let i = 0; i < vs.length; i++){
+      if (vs[i].prio < lp || (vs[i].prio === lp && vs[i].start < vs[li].start)){ lp = vs[i].prio; li = i; }
+    }
+    if (prio <= lp){ AUDIO.skipped++; return null; }
+    killVoice(vs[li]); vs.splice(li, 1); AUDIO.stolen++;
+  }
+  const out = actx.createGain(); out.gain.value = 1;
+  let tail = out;
+  if (spatial && spatial.x !== undefined && spatial.x !== null && isFinite(spatial.x) && isFinite(spatial.y)){
+    const sp = spatialOf(spatial.x, spatial.y);
+    out.gain.value = sp.gain;
+    if (actx.createStereoPanner){
+      const pan = actx.createStereoPanner(); pan.pan.value = sp.pan;
+      tail.connect(pan); tail = pan;
+    }
+    if (sp.lp < 16000){
+      const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = sp.lp; lp.Q.value = 0.5;
+      tail.connect(lp); tail = lp;
+    }
+  }
+  tail.connect(bus || AUDIO.buses.sfx);
+  vs.push({ prio, start: now, end: now + Math.max(0.05, dur), gain: out });
+  return out;
+}
+
+// 把音效往 BGM 的十六分格点上贴一下（最多等 40ms），听起来像打击乐的一部分
+function beatAlign(t){
+  if (!BGM.playing || BGM.mode === 'menu' || !BGM.nextT) return t;
+  const grid = 60 / BGM.bpm / 4;
+  const d = (((BGM.nextT - t) % grid) + grid) % grid;
+  return d <= 0.04 ? t + d : t;
+}
+
+// 统一入口：sfx('w_blade') / sfx('kill', x, y) / sfx('boom', x, y)
+function sfx(kind, x, y){
+  if (S.muted) return;
+  try {
+    if (!AUDIO.ready && !audioInit()) return;
+    if (actx.state === 'suspended'){ try { actx.resume(); } catch(e){} }
+    const key = SFX_ALIAS[kind] || kind;
+    const ev = SFX_DEF[key];
+    if (!ev) return;
+    const t = actx.currentTime;
+    if (ev.cd){
+      const last = AUDIO.lastT[key];
+      if (last !== undefined && t - last < ev.cd && t >= last) return;
+      AUDIO.lastT[key] = t;
+    }
+    const out = allocVoice(ev.prio || 2, ev.dur || 0.3, ev.bus ? AUDIO.buses[ev.bus] : AUDIO.buses.sfx,
+      (x !== undefined && x !== null) ? { x, y } : null);
+    if (!out) return;
+    const T = ev.align ? beatAlign(t) : t;
+    ev.fn(T, out);
+    AUDIO.played++;
+  } catch(e){ AUDIO.errors++; }
+}
+
+/* ---------- 4.6 自适应配乐（BGM） ----------
+   分层 stem：drums 鼓组 / perc 战鼓+锣 / bass 低音 / pad 铺底 /
+              pluck 古筝琶音 / lead 竹笛主奏 / bell 钟磬
+   强度参数 BGM.intensity ∈ [0,1]：由「近身威胁 + 残血 + BOSS + 连斩」驱动，
+   只在每小节第一拍（16 步）切层，绝不半小节硬切；BOSS 在下一小节线变速 132→150。
+   菜单：76 BPM 古琴 / 箫 / 钟，8 小节循环，可无限循环不疲劳。 */
+const BGM = { playing:false, step:0, nextT:0, timer:null, boss:false, master:null, noise:null, vol:0.60,
+  mode:'off', bpm:132, intensity:0.34, target:0.34, pendingBoss:null,
+  stems:null, lp:null, g:null, errs:0, cycle:0, notes:0 };
+
+const BGM_ROOTS = [33, 29, 36, 31];                 // Am - F - C - G
+const ARP_POOL = [57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84];   // A 小调五声 A3..C6
+const ARP_PATS = [
+  [0,-1,2,4, -1,5,-1,3, -1,4,-1,2, 5,-1,4,-1],
+  [1,-1,3,5, -1,4,-1,2, 4,-1,5,-1, 4,3,-1,2],
+  [0,2,-1,4, 5,-1,4,-1, 2,4,-1,5, 7,-1,5,-1],
+  [0,-1,-1,3, -1,2,-1,5, 4,-1,2,-1, 3,-1,1,-1]
+];
+const LEAD_POOL = [69, 72, 74, 76, 79, 81, 84, 86, 88];
+const LEAD_LINES = [
+  [[0,1,2],[4,3,1],[6,2,1],[8,4,2],[12,3,1],[14,1,1]],
+  [[0,2,2],[4,1,1],[6,3,1],[8,5,2],[12,4,1],[14,2,1]],
+  [[2,3,1],[4,4,2],[8,5,1],[10,4,1],[12,3,1],[14,1,2]],
+  [[0,4,2],[4,3,1],[6,2,1],[8,3,2],[12,2,1],[14,1,1]]
+];
+const MENU_MOTIFS = [
+  [[0,0],[3,2],[6,5],[8,4],[12,2],[14,0]],
+  [[0,2],[4,4],[6,5],[10,7],[12,5],[14,4]],
+  [[0,5],[3,7],[6,8],[8,7],[12,5],[14,4]],
+  [[0,4],[4,3],[6,2],[10,0],[12,2],[14,3]]
+];
+const STEM_KEYS = ['drums','perc','bass','pad','pluck','lead','bell'];
+
+function musicInit(){
+  if (!AUDIO.ready || BGM.master) return;
+  BGM.master = actx.createGain();
+  BGM.master.gain.value = 0.0001;
+  BGM.master.connect(AUDIO.buses.musicOut);
+  BGM.stems = {};
+  for (const k of STEM_KEYS){
+    const g = actx.createGain(); g.gain.value = 0;
+    g.connect(BGM.master); BGM.stems[k] = g;
+  }
+  BGM.lp = AUDIO.buses.musicLp;
+}
+
+// 按当前强度 / 模式算各层目标增益，写进 BGM.g 并平滑推给 stem
+function updateLayers(instant){
+  if (!BGM.stems || !actx) return;
+  let g;
+  if (BGM.mode === 'menu'){
+    g = { drums:0, perc:0, bass:0, pad:0.85, pluck:0.8, lead:0.55, bell:0.7 };
+  } else {
+    const x = clamp(BGM.intensity, 0, 1);
+    g = {
+      pad:   0.58 + 0.30 * x,
+      bass:  x > 0.24 ? clamp((x - 0.18) / 0.28, 0, 1) : 0,
+      drums: x > 0.28 ? 0.5 + 0.5 * clamp((x - 0.28) / 0.5, 0, 1) : 0,
+      pluck: 0.42 + 0.55 * x,
+      lead:  x > 0.56 ? clamp((x - 0.56) / 0.3, 0, 1) : 0,
+      perc:  x > 0.64 ? clamp((x - 0.64) / 0.26, 0, 1) : 0,
+      bell:  0.45 + 0.35 * x
+    };
+  }
+  BGM.g = g;
+  const t = actx.currentTime, tc = instant ? 0.015 : 0.12;
+  for (const k of STEM_KEYS) BGM.stems[k].gain.setTargetAtTime(g[k] || 0, t, tc);
+}
+
+/* 战斗配乐：132 BPM（BOSS 150），一小节 16 步，64 步 4 小节循环 */
+function battleStep(step, t){
+  const bar = (step >> 4) & 3, s = step & 15;
   const root = BGM_ROOTS[bar];
-  const K = BGM.boss ? 1.15 : 1;
-  // 底鼓：主拍 + 反拍推进（十六分格 0 3 6 8 11 14）
-  if (s === 0 || s === 6 || s === 8 || s === 11) bKick(t, 0.58 * K);
-  else if (s === 3 || s === 14) bKick(t, 0.36 * K);
-  // 军鼓：2、4 拍，第三小节末尾加一个十六分滚奏做推进
-  if (s === 4 || s === 12) bNoiseHit(t, 0.21 * K, 1900, 0.14, true);
-  if (bar === 3 && (s === 13 || s === 15)) bNoiseHit(t, 0.12 * K, 2200, 0.07, true);
-  // 踩镲：每个十六分都有，强弱交替 -> 明显的"跑起来"的律动
-  bNoiseHit(t, (s % 4 === 0 ? 0.060 : s % 2 === 0 ? 0.040 : 0.026), 9000, 0.035, false);
-  // 贝斯：八分音符律动，6/14 挑高八度
-  if (s % 2 === 0){
+  const st = BGM.stems, g = BGM.g, boss = BGM.boss;
+  BGM.notes++;
+
+  // 鼓组：底鼓 + 军鼓 + 踩镲（强度 > 0.28 进入）
+  if (g.drums > 0.01){
+    const d = g.drums;
+    if (s === 0 || s === 8) drum(st.drums, t, 152, 43, 0.24, 0.5 * d);
+    if (s === 6 || s === 11) drum(st.drums, t, 152, 43, 0.15, 0.28 * d);
+    if (s === 3 || s === 14) drum(st.drums, t, 140, 46, 0.09, 0.15 * d);
+    if (s === 4 || s === 12) snare(st.drums, t, 0.17 * d, 1900);
+    if (bar === 3 && (s === 13 || s === 15)) snare(st.drums, t, 0.09 * d, 2200);
+    if (s % 2 === 0) hat(st.drums, t, (s % 4 === 0 ? 0.05 : 0.032) * d);
+    else if (d > 0.62) hat(st.drums, t, 0.016 * d);
+  }
+  // 战鼓 + 锣：高张力 / BOSS（强度 > 0.64）
+  if (g.perc > 0.01){
+    const pc = g.perc * (boss ? 1.12 : 1);
+    if (s === 2 || s === 10) drum(st.perc, t, 122, 70, 0.16, 0.26 * pc);
+    if (boss && (s === 7 || s === 15)) drum(st.perc, t, 134, 82, 0.1, 0.17 * pc);
+    if (boss && s === 0) gong(st.perc, t, 0.07, 110);
+  }
+  // 贝斯：八分律动，6 / 14 步挑高八度
+  if (g.bass > 0.01 && s % 2 === 0){
     const oct = (s === 6 || s === 14) ? 12 : 0;
-    bTone(t, mtof(root + oct), 0.11, 0.18, 'sawtooth', 480);
+    tone(st.bass, t, { type:'sawtooth', f0:mtof(root + oct), dur:0.13, vol:0.16 * g.bass, lp:420, q:1.2, atk:0.006 });
+    tone(st.bass, t, { type:'sine', f0:mtof(root + oct), dur:0.16, vol:0.12 * g.bass, atk:0.006 });
   }
-  // 和弦垫：每小节头一拍轻轻铺一下，把调性钉住
+  // 铺底和弦：每小节头一拍
+  if (s === 0 && g.pad > 0.01){
+    const pv = 0.03 + 0.022 * g.pad;
+    tone(st.pad, t, { type:'triangle', f0:mtof(root + 12), dur:1.85, vol:pv, atk:0.35, lp:1600 });
+    tone(st.pad, t, { type:'triangle', f0:mtof(root + 19), dur:1.85, vol:pv * 0.8, atk:0.4, lp:1800 });
+    tone(st.pad, t, { type:'sine', f0:mtof(root + 24), dur:1.9, vol:pv * 0.7, atk:0.5 });
+    if (boss) tone(st.pad, t, { type:'sawtooth', f0:mtof(root + 12), dur:1.8, vol:pv * 0.5, atk:0.3, detune:-9, lp:900 });
+  }
+  // 古筝 / 琵琶琶音：低强度疏（八分），高强度密（十六分）
+  if (g.pluck > 0.01){
+    const deg = ARP_PATS[bar][s];
+    if (deg >= 0 && (s % 2 === 0 || g.pluck > 0.62)){
+      const idx = Math.min(ARP_POOL.length - 1, deg + (g.pluck > 0.8 && (s & 3) === 2 ? 2 : 0));
+      pluck(st.pluck, t, mtof(ARP_POOL[idx]), 0.3, 0.052 * g.pluck, 6);
+    }
+  }
+  // 竹笛主奏：强度 > 0.56 进入
+  if (g.lead > 0.01){
+    const line = LEAD_LINES[bar];
+    for (let i = 0; i < line.length; i++){
+      if (line[i][0] === s) flute(st.lead, t, mtof(LEAD_POOL[line[i][1]]), line[i][2] * 0.225, 0.044 * g.lead, 0.55);
+    }
+  }
+  // 钟磬点缀
+  if (s === 0 && g.bell > 0.01 && (bar === 0 || bar === 2)) bell(st.bell, t, mtof(root + 36), 1.6, 0.036 * g.bell);
+}
+
+/* 菜单配乐：76 BPM，古琴 + 箫 + 钟 + 薄铺底，8 小节循环 */
+function menuStep(step, t){
+  const bar = (step >> 4) & 7, s = step & 15, st = BGM.stems;
   if (s === 0){
-    bTone(t, mtof(root + 12 + BGM_TRIAD[0]), 0.5, 0.045, 'triangle', 1800);
-    bTone(t, mtof(root + 12 + BGM_TRIAD[2]), 0.5, 0.038, 'triangle', 1800);
+    const root = BGM_ROOTS[bar & 3];
+    tone(st.pad, t, { type:'triangle', f0:mtof(root + 12), dur:3.6, vol:0.05, atk:0.9, lp:1200 });
+    tone(st.pad, t, { type:'sine', f0:mtof(root + 19), dur:3.6, vol:0.036, atk:1.0 });
+    tone(st.pad, t, { type:'sine', f0:mtof(root + 24), dur:3.7, vol:0.03, atk:1.1 });
+    if ((bar & 1) === 0) bell(st.bell, t, mtof(bar === 0 ? 81 : 76), 3.0, 0.03);
   }
-  // 琶音：每两格一跳，高八度，给"电子感"的亮面
-  if (s % 2 === 0){
-    const i = Math.floor(s / 2) % 4;
-    bTone(t, mtof(root + 24 + BGM_TRIAD[i]), 0.09, 0.030 * K, 'triangle', 4200);
+  const motif = MENU_MOTIFS[bar & 3];
+  for (let i = 0; i < motif.length; i++){
+    if (motif[i][0] === s) pluck(st.pluck, t, mtof(ARP_POOL[motif[i][1]]), 1.2, 0.06, 5);
   }
+  if ((bar === 2 || bar === 6) && s === 0) flute(st.lead, t, mtof(bar === 2 ? 76 : 79), 3.0, 0.04, 0.6);
+  if ((bar === 3 || bar === 7) && s === 4) flute(st.lead, t, mtof(bar === 3 ? 74 : 76), 2.4, 0.036, 0.6);
+  if (bar === 5 && s === 8) bell(st.bell, t, mtof(84), 2.2, 0.022);
+}
+
+function noteStep(step, t){
+  if (BGM.mode === 'menu') menuStep(step, t);
+  else battleStep(step, t);
+}
+
+// 小节线：在这里切换 BOSS 模式 / 变速 / 应用新的分层增益（绝不半小节硬切）
+function onBarLine(){
+  if (BGM.mode === 'menu'){ updateLayers(); return; }
+  const nextBarT = BGM.nextT + 60 / BGM.bpm / 4;
+  if (BGM.pendingBoss !== null && BGM.pendingBoss !== BGM.boss){
+    BGM.boss = BGM.pendingBoss; BGM.pendingBoss = null;
+    BGM.bpm = BGM.boss ? 150 : 132;
+    if (BGM.boss && BGM.stems) gong(BGM.stems.perc, nextBarT, 0.11, 98);   // 入 BOSS 的锣
+  } else {
+    BGM.bpm = BGM.boss ? 150 : 132;
+  }
+  updateLayers();
 }
 
 function bgmTick(){
-  if (!BGM.playing || !actx) return;
-  const dt16 = 60 / (BGM.boss ? 150 : 132) / 4;
+  if (!BGM.playing || !actx || !BGM.stems) return;
   let guard = 0;
-  while (BGM.nextT < actx.currentTime + 0.12 && guard++ < 32){
-    try { bgmStep(BGM.step, BGM.nextT); } catch(e){ BGM.errs = (BGM.errs || 0) + 1; }
-    BGM.nextT += dt16;
-    BGM.step = (BGM.step + 1) % 64;
+  if (BGM.nextT < actx.currentTime - 0.25) BGM.nextT = actx.currentTime + 0.06;   // 挂起回来不追帧
+  while (BGM.nextT < actx.currentTime + 0.14 && guard++ < 40){
+    try { noteStep(BGM.step, BGM.nextT); } catch(e){ BGM.errs = (BGM.errs || 0) + 1; }
+    BGM.step++;
+    if (BGM.mode === 'menu'){ if (BGM.step >= 128) BGM.step = 0; }
+    else if (BGM.step >= 64){ BGM.step = 0; BGM.cycle++; }
+    if (BGM.step % 16 === 0) onBarLine();
+    BGM.nextT += 60 / BGM.bpm / 4;
   }
 }
-function bgmStart(boss){
-  try{
-    bgmInit();
-  }catch(e){ return; }
-  BGM.boss = !!boss;
-  if (BGM.playing) return;
-  BGM.playing = true; BGM.step = 0; BGM.nextT = actx.currentTime + 0.1;
+
+function bgmFade(to, tc){
+  if (!BGM.master || !actx) return;
+  BGM.master.gain.cancelScheduledValues(actx.currentTime);
+  BGM.master.gain.setTargetAtTime(to, actx.currentTime, tc);
+}
+function bgmKickOff(){
+  if (actx && actx.state === 'suspended'){ try { actx.resume(); } catch(e){} }
   clearInterval(BGM.timer);
   BGM.timer = setInterval(bgmTick, 25);
 }
+
+/* 开局 / 换局：从第 1 小节起播战斗配乐 */
+function bgmStart(boss){
+  try { if (!AUDIO.ready) audioInit(); } catch(e){ return; }
+  if (!AUDIO.ready) return;
+  BGM.mode = 'battle';
+  BGM.boss = false; BGM.pendingBoss = null; BGM.bpm = 132;
+  BGM.step = 0; BGM.nextT = actx.currentTime + 0.09;
+  BGM.intensity = 0.34; BGM.target = 0.34;
+  BGM.playing = true;
+  bgmKickOff();
+  if (BGM.master){
+    BGM.master.gain.cancelScheduledValues(actx.currentTime);
+    BGM.master.gain.setValueAtTime(0.0001, actx.currentTime);
+    BGM.master.gain.setTargetAtTime(1, actx.currentTime, 0.22);
+  }
+  updateLayers(true);
+  if (boss) bgmSetBoss(true);
+}
+
+/* 菜单配乐：云海古琴 */
+function bgmMenu(){
+  try { if (!AUDIO.ready) audioInit(); } catch(e){ return; }
+  if (!AUDIO.ready) return;
+  if (BGM.mode === 'menu' && BGM.playing) return;
+  BGM.mode = 'menu'; BGM.boss = false; BGM.pendingBoss = null; BGM.bpm = 76;
+  BGM.step = 0; BGM.nextT = actx.currentTime + 0.12;
+  BGM.playing = true;
+  bgmKickOff();
+  if (BGM.master){
+    BGM.master.gain.cancelScheduledValues(actx.currentTime);
+    BGM.master.gain.setValueAtTime(0.0001, actx.currentTime);
+    BGM.master.gain.setTargetAtTime(0.9, actx.currentTime, 0.35);
+  }
+  updateLayers(true);
+}
+
+/* 暂停：轻微淡出并停表，小节位置保留；继续时接着打 */
+function bgmPause(){
+  if (!BGM.playing) return;
+  BGM.playing = false;
+  clearInterval(BGM.timer); BGM.timer = null;
+  bgmFade(0.0001, 0.06);
+}
+function bgmResume(){
+  if (BGM.mode !== 'battle' || !AUDIO.ready){ bgmStart(BGM.boss); return; }
+  if (BGM.playing) return;
+  if (actx.state === 'suspended'){ try { actx.resume(); } catch(e){} }
+  BGM.nextT = actx.currentTime + 0.08;
+  BGM.playing = true;
+  bgmKickOff();
+  bgmFade(1, 0.06);
+}
+
+/* 彻底停止（结算 / 回菜单 / 退出） */
 function bgmStop(){
   BGM.playing = false;
   clearInterval(BGM.timer); BGM.timer = null;
+  bgmFade(0.0001, 0.08);
+  BGM.mode = 'off';
+  BGM.boss = false; BGM.pendingBoss = null; BGM.bpm = 132; BGM.step = 0;
 }
-function bgmSetBoss(on){ BGM.boss = !!on; }
-function bgmMute(m){
-  if (!BGM.master || !actx) return;
-  BGM.master.gain.setTargetAtTime(m ? 0 : BGM.vol, actx.currentTime, 0.03);
+
+/* BOSS 进出：下一小节线生效 */
+function bgmSetBoss(on){
+  if (!BGM.playing){ BGM.boss = !!on; return; }
+  if (BGM.mode !== 'battle') return;
+  BGM.pendingBoss = !!on;
 }
+
+/* ---------- 4.7 环境声（天籁） ---------- */
+function ambInit(){
+  if (!AUDIO.ready || AUDIO.ambWind) return;
+  // 云海长风：循环噪声 → 带通 → 增益；两条慢 LFO 让风“呼吸”
+  const src = actx.createBufferSource();
+  src.buffer = AUDIO.noiseBuf; src.loop = true;
+  const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 420; f.Q.value = 0.6;
+  const g = actx.createGain(); g.gain.value = 0.05;
+  src.connect(f); f.connect(g); g.connect(AUDIO.buses.amb);
+  const l1 = actx.createOscillator(), lg1 = actx.createGain();
+  l1.frequency.value = 0.06; lg1.gain.value = 0.028; l1.connect(lg1); lg1.connect(g.gain);
+  const l2 = actx.createOscillator(), lg2 = actx.createGain();
+  l2.frequency.value = 0.11; lg2.gain.value = 190; l2.connect(lg2); lg2.connect(f.frequency);
+  // 高处的气流：高通细噪声，音量很小
+  const hf = actx.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 2600;
+  const hg = actx.createGain(); hg.gain.value = 0.007;
+  src.connect(hf); hf.connect(hg); hg.connect(AUDIO.buses.amb);
+  src.start(0); l1.start(0); l2.start(0);
+  AUDIO.ambWind = { src, f, g, hg };
+}
+
+/* ---------- 运行时：每帧驱动强度 / 低血低通 / 远钟 ---------- */
+function audioUpdate(dt){
+  if (S.player){ AUDIO.listener.x = S.player.x; AUDIO.listener.y = S.player.y; }
+  const inRun = S.phase === 'playing' || S.phase === 'waveclear';
+
+  // 自适应强度：近身威胁 + 残血 + BOSS + 连斩 → 0..1
+  if (BGM.playing && BGM.mode === 'battle' && inRun){
+    const P = S.player;
+    let near = 0;
+    for (const e of S.enemies){ if (!e.dead) { const dx = e.x - P.x, dy = e.y - P.y; if (dx > -360 && dx < 360 && dy > -360 && dy < 360) near++; } }
+    const threat = Math.min(1, near / 15);
+    const hpFrac = P.maxHp > 0 ? P.hp / P.maxHp : 1;
+    const low = clamp((0.55 - hpFrac) / 0.35, 0, 1);
+    const boss = (S.boss && !S.boss.dead) ? 1 : 0;
+    let target = 0.30 + threat * 0.32 + low * 0.14 + boss * 0.34 + (S.combo > 24 ? 0.05 : 0);
+    if (boss) target = Math.max(target, 0.80);
+    BGM.target = clamp(target, 0, 1);
+    BGM.intensity += (BGM.target - BGM.intensity) * Math.min(1, dt * 1.1);
+  }
+
+  // 残血：配乐逐渐压暗（28% 以下开始低通，12% 时约 900Hz）
+  if (AUDIO.ready && AUDIO.buses && actx){
+    const hpFrac = S.player.maxHp > 0 ? S.player.hp / S.player.maxHp : 1;
+    const k = (inRun && hpFrac < 0.28) ? clamp((0.28 - hpFrac) / 0.16, 0, 1) : 0;
+    if (Math.abs(k - AUDIO.hpFilter) > 0.02){
+      AUDIO.hpFilter = k;
+      AUDIO.buses.musicLp.frequency.setTargetAtTime(18000 * Math.pow(900 / 18000, k), actx.currentTime, 0.25);
+    }
+  }
+
+  // 环境声：安静时偶有远山晚钟
+  if (AUDIO.ready && AUDIO.buses && actx){
+    AUDIO.ambT -= dt;
+    if (AUDIO.ambT <= 0){
+      AUDIO.ambT = rnd(11, 24);
+      const quiet = (BGM.mode === 'menu' && BGM.playing) || BGM.mode === 'off' || BGM.intensity < 0.55;
+      if (quiet) bell(AUDIO.buses.amb, actx.currentTime + 0.05, mtof(pickOne([69, 72, 76, 81, 84])), 3.2, 0.02);
+    }
+  }
+}
+
+/* 首次用户手势：解锁 AudioContext；在菜单里则起菜单配乐 */
+function audioKick(){
+  try {
+    if (!AUDIO.ready) audioInit();
+    if (actx && actx.state === 'suspended'){ try { actx.resume(); } catch(e){} }
+    if (AUDIO.ready && S.phase === 'menu' && BGM.mode === 'off') bgmMenu();
+  } catch(e){}
+}
+window.addEventListener('pointerdown', audioKick, { capture:true, passive:true });
+window.addEventListener('keydown', audioKick, { capture:true, passive:true });
+
+/* 界面绑定：音量滑杆（开局面板 / 暂停面板共用）+ 按钮点击音 */
+(function audioBindUI(){
+  if (typeof document === 'undefined') return;
+  const els = document.querySelectorAll('input.vol[data-ch]');
+  for (const el of els){
+    el.value = Math.round((AUDIO.vol[el.dataset.ch] || 0) * 100);
+    el.addEventListener('input', () => audioSetVol(el.dataset.ch, (+el.value) / 100));
+  }
+  // 所有按钮统一给一个轻点击音（卡牌有自己的确认音，不在此列）
+  document.addEventListener('click', e => {
+    const el = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (el && !el.disabled) sfx('ui_click');
+  }, true);
+  audioSyncUI();
+})();
 
 /* =========================================================
    5. 输入
@@ -1370,6 +2130,7 @@ const KEYMAP = { KeyW:'up', ArrowUp:'up', KeyS:'down', ArrowDown:'down',
 
 window.addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { S.keys[KEYMAP[e.code]] = true; e.preventDefault(); }
+  if (e.code === 'KeyM' && !e.repeat){ S.muted = !S.muted; audioSetMuted(S.muted); }
   if (e.code === 'Space' || e.code === 'Escape' || e.code === 'KeyP') {
     if (S.phase === 'playing') pauseGame();
     else if (S.phase === 'paused') resumeGame();
@@ -1515,7 +2276,7 @@ function spawnBoss(type){
   b.pendingMove = null; b.dash = 0; b.dashAng = 0; b.moveSeq = (Math.random()*3)|0;
   S.bossRage = 0; S.bossRageT = 0;
   S.boss = b;
-  sfx('boss');
+  sfx('boss', b.x, b.y);
   showBanner(type === 'final' ? '幽 冥 魔 尊 降 临' : '血 魔 老 祖 降 临');
   S.shake = Math.max(S.shake, 12);
 }
@@ -1609,8 +2370,8 @@ function killEnemy(e){
   S.comboDirty = true;
   S.effects.push({ kind:'death', x:e.x, y:e.y, r:e.r, color:e.color, life:e.isBoss ? 0.85 : 0.42, max:e.isBoss ? 0.85 : 0.42 });
   burst(e.x, e.y, e.color, e.isBoss ? 34 : 9, e.isBoss ? 320 : 160);
-  if (e.isBoss) sfx('boom');
-  else sfx(e.elite ? 'killBig' : 'kill');
+  if (e.isBoss) sfx('boss_down', e.x, e.y);
+  else sfx(e.elite ? 'killBig' : 'kill', e.x, e.y);
   if (S.decals.length > 130) S.decals.shift();
   S.decals.push({ x:e.x, y:e.y, r: rand(6,14), a: rand(.16,.36), rot: rand(0,TAU) });
   if (e.isBoss){
@@ -1619,6 +2380,7 @@ function killEnemy(e){
     addGold(e.type === 'final' ? 60 : 35);
     S.boss = null;
     S.bossDefeated = true;
+    bgmSetBoss(false);
     S.treasureOffers = rollTreasure();
     if (e.type === 'final' && !isEndless()) { endRun(true); return; }
     showBanner(e.type === 'final' ? '幽 冥 魔 尊 已 伏 诛' : '血 魔 老 祖 已 伏 诛');
@@ -1675,6 +2437,7 @@ function fireEnemyPattern(e){
     if (mv === 'dash'){
       // 血遁冲锋：蓄势时锁定的方向，释放后直线突进
       e.dash = 0.36;
+      sfx('dash_go', e.x, e.y);
     } else if (mv === 'ring'){
       const off = rand(0, TAU);
       for (let i=0;i<12;i++) eproj(e.x, e.y, off + i*TAU/12, 190, 12*enemyDmgScale(), '#ff2d55', 10);
@@ -1683,7 +2446,7 @@ function fireEnemyPattern(e){
     }
   }
   burst(e.x, e.y, e.color, 4, 90);
-  sfx('eshot');
+  sfx('eshot', e.x, e.y);
 }
 
 /* =========================================================
@@ -1808,10 +2571,11 @@ function fireBlade(st){
       vx:Math.cos(a)*st.speed, vy:Math.sin(a)*st.speed,
       r:7, dmg:st.dmg, pierce:st.pierce, hit:new Set(), life:bulletLife('blade', st, st.speed), ang:a, kind:'blade' });
   }
-  sfx('shoot');
+  sfx('w_blade');
 }
 
 function fireNova(st){
+  sfx('w_nova');
   S.effects.push({ kind:'nova', x:S.player.x, y:S.player.y, r:12, maxR:st.radius, life:0.42, max:0.42 });
   for (const e of S.enemies){
     if (e.dead) continue;
@@ -1829,6 +2593,7 @@ function fireNova(st){
 }
 
 function fireBolt(st){
+  sfx('w_bolt');
   const focus = WCTX.tg;
   if (!focus || focus.dead) return;
   const cands = [focus];                   // 只打集火目标
@@ -1864,7 +2629,7 @@ function fireBoomer(st){
       r:13, dmg:st.dmg, out:true, t:0, reach:st.reach*rangeMul(), back:st.back,
       hit:new Set(), hitCd:0, ang:a });
   }
-  sfx('shoot');
+  sfx('w_boomer');
 }
 
 function fireCannon(st){
@@ -1875,7 +2640,7 @@ function fireCannon(st){
   const mz = muzzlePoint(muzArg('cannon'), a0);
   S.projectiles.push({ kind:'shell', x:mz.x, y:mz.y, sx:mz.x, sy:mz.y,
     tx:t.x, ty:t.y, t:0, dur: Math.max(0.22, d/560), r:8, dmg:st.dmg*st.count*0.75, blast:st.radius, ang:0 });
-  sfx('shoot');
+  sfx('w_cannon');
 }
 
 function fireSmg(st){
@@ -1890,7 +2655,7 @@ function fireSmg(st){
     vx:Math.cos(a)*st.speed, vy:Math.sin(a)*st.speed,
     r:5, dmg:st.dmg, pierce:st.pierce, hit:new Set(), life:bulletLife('smg', st, st.speed), ang:a, kind:'smg' });
   S.shake = Math.max(S.shake, 0.7);
-  sfx('shoot');
+  sfx('w_smg');
 }
 
 function fireShotgun(st){
@@ -1907,10 +2672,11 @@ function fireShotgun(st){
       vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, r:5, dmg:st.dmg, life:bulletLife('shotgun', st, sp), ang:a, hit:new Set(), pierce:1 });
   }
   S.shake = Math.max(S.shake, 1.6);
-  sfx('shoot');
+  sfx('w_shotgun');
 }
 
 function fireFlame(st){
+  sfx('w_flame');
   const aim = WCTX.id ? WCTX.ang : shootAngle();
   const range = Math.max(st.range, 250) * rangeMul();
   const arc = st.arc;
@@ -1948,12 +2714,13 @@ function fireMissile(st){
       r:7, dmg:st.dmg, blast:st.blast, turn:st.turn, life:2.6,
       tgt:t, hit:new Set(), ang:a0 });
   }
-  if (t) sfx('shoot');
+  if (t) sfx('w_missile');
 }
 
 // 轻量魔法爆裂：不震屏、不抢音效，只留范围伤害与特效
 function magicBlast(x, y, radius, dmg, color){
   S.effects.push({ kind:'blast', x, y, r:radius, life:0.28, max:0.28 });
+  sfx('blast', x, y);
   for (const e of S.enemies){
     if (e.dead) continue;
     if (dist2(e.x, e.y, x, y) < (radius + e.r) * (radius + e.r)){
@@ -1970,7 +2737,7 @@ function fireSpike(st){
   if (!t) return;
   magicBlast(t.x, t.y, st.radius, st.dmg, '#d8c8a0');
   S.effects.push({ kind:'spike', x:t.x, y:t.y, r:st.radius, life:0.34, max:0.34, seed:Math.random()*6.28 });
-  sfx('boom');
+  sfx('w_spike', t.x, t.y);
 }
 
 // 秘法射线：瞬发贯穿，线上全中
@@ -1985,7 +2752,7 @@ function fireBeam(st){
     if (segDist2(mz.x, mz.y, ex, ey, e.x, e.y) < (e.r + hw) * (e.r + hw)) damageEnemy(e, st.dmg, 'beam');
   }
   S.effects.push({ kind:'beam', x1:mz.x, y1:mz.y, x2:ex, y2:ey, w:st.width, life:0.17, max:0.17 });
-  sfx('shoot');
+  sfx('w_beam');
 }
 
 // 灵魂虹吸：单体抽血，自身回血
@@ -1998,7 +2765,7 @@ function fireDrain(st){
     S.player.hp = Math.min(S.player.maxHp, S.player.hp + heal);
   }
   S.effects.push({ kind:'link', x1:S.player.x, y1:S.player.y, x2:t.x, y2:t.y, life:0.22, max:0.22 });
-  sfx('hit');
+  sfx('w_drain', t.x, t.y);
 }
 
 // 符文引爆：先在脚下刻符，延迟后炸
@@ -2007,7 +2774,7 @@ function fireRune(st){
   if (!t) return;
   S.projectiles.push({ kind:'runemark', x:t.x, y:t.y, t:0, dur:st.delay, dmg:st.dmg, blast:st.radius,
                        r:2, life:99, vx:0, vy:0 });
-  sfx('shoot');
+  sfx('w_rune', t.x, t.y);
 }
 
 // 毒雾术：目标处生成持续毒雾
@@ -2016,10 +2783,11 @@ function fireMiasma(st){
   if (!t) return;
   S.effects.push({ kind:'fog', x:t.x, y:t.y, r:st.radius, dmg:st.dmg,
                    life:st.duration, max:st.duration, tick:0, seed:Math.random()*6.28 });
-  sfx('hit');
+  sfx('w_miasma', t.x, t.y);
 }
 
 function fireStrike(st){
+  sfx('w_strike');
   const t = WCTX.tg;                       // 只砸集火目标脚下
   if (!t || t.dead) return;
   for (let i=0;i<st.count;i++){
@@ -2044,7 +2812,7 @@ function explode(x, y, radius, dmg, color){
   }
   burst(x, y, color || '#ffb347', 16, 300);
   S.shake = Math.max(S.shake, 9);
-  sfx('boom');
+  sfx('boom', x, y);
 }
 
 // 每把武器自己的索敌：就近为主，被别人瞄着的目标会被降权，避免全员集火同一个
@@ -2191,7 +2959,7 @@ function applyRelic(id){
   S.relics[id] = (S.relics[id] || 0) + 1;
   if (id === 'hp'){ S.player.maxHp += 40; S.player.hp = S.player.maxHp; }
   const R = RELICS[id];
-  if (R){ showBanner('得妖王遗宝 · ' + R.name); sfx('level'); }
+  if (R){ showBanner('得妖王遗宝 · ' + R.name); sfx('treasure'); }
 }
 function chooseTreasure(i){
   if (S.phase !== 'wave' || !S.treasureOffers || !S.treasureOffers.length) return;
@@ -2210,6 +2978,7 @@ function bossRageUp(){
   b.speed *= 1.10;
   b.interval = Math.max(0.85, b.interval * 0.9);
   S.shake = Math.max(S.shake, 8);
+  sfx('rage', b.x, b.y);
   showBanner('妖 王 狂 暴 ×' + S.bossRage);
   for (let i = 0; i < 3; i++) spawnEnemy(Math.random() < 0.55 ? 'bat' : 'wraith');
 }
@@ -2230,6 +2999,7 @@ function startWave(n){
     const kinds = ['thunder', 'surge', 'fog'];
     const k = kinds[(((n - 8) / 5) | 0) % 3];
     S.tianjie = { kind:k, next: 1.4, count:0 };
+    sfx('tianjie');
   }
   const tjName = S.tianjie ? ({ thunder:'五行落雷', surge:'妖潮狂涌', fog:'禁疗血雾' })[S.tianjie.kind] : '';
   showBanner('第 ' + n + ' 波妖潮' + (S.tianjie ? ' · 天劫·' + tjName : '') + (isEndless() ? ' · 无尽' : ''));
@@ -2288,7 +3058,7 @@ function openWaveScreen(){
   const ow = $('overlayWave');
   ow.classList.remove('hidden');
   ow.classList.remove('panelIn'); void ow.offsetWidth; ow.classList.add('panelIn');
-  sfx('coin');
+  sfx('ui_open');
 }
 function openShop(){ openWaveScreen(); }   // 兼容旧调用名
 
@@ -2607,7 +3377,7 @@ function buyShop(i){
   applyOffer(o);
   S.gold -= o.price;
   o.sold = true;
-  sfx('coin');
+  sfx('pick_card');
   if (S.phase === 'wave') renderWaveScreen();
 }
 
@@ -2722,7 +3492,7 @@ function chooseOffer(i){
   if (!o) return;
   applyOffer(o);
   S.pendingLevels = Math.max(0, S.pendingLevels - 1);
-  sfx('level');
+  sfx('pick_card');
   if (S.phase === 'wave'){
     S.offers = S.pendingLevels > 0 ? rollOffers() : [];
     renderWaveScreen();
@@ -2776,7 +3546,7 @@ function updateFxOnly(dt){
     if (f.kind === 'thunder' && !f.done && f.life <= 0.3){
       f.done = true;
       S.shake = Math.max(S.shake, 7);
-      sfx('boom');
+      sfx('thunder', f.x, f.y);
       if (Math.hypot(S.player.x - f.x, S.player.y - f.y) < f.r + RULESET.player.radius) hurtPlayer(f.dmg, false, 'thunder');
       for (const e of S.enemies){
         if (e.dead) continue;
@@ -3038,6 +3808,7 @@ function update(dt){
             e.pendingMove = seq === 0 ? 'spread' : (seq === 1 ? 'ring' : 'dash');
             e.windup = seq === 2 ? 0.75 : 0.6;
             if (seq === 2) e.dashAng = Math.atan2(P.y - e.y, P.x - e.x);
+            if (seq === 2) sfx('dash', e.x, e.y);
           }
           e.charge = e.windup;
           e.atkCd = e.interval * rand(0.88, 1.12);
@@ -3082,7 +3853,7 @@ function update(dt){
       p.t += dt;
       if (p.t >= p.dur){
         magicBlast(p.x, p.y, p.blast, p.dmg, '#c9a3ff');
-        sfx('boom');
+        sfx('boom', p.x, p.y);
         S.projectiles.splice(i,1);
       }
       continue;
@@ -3230,7 +4001,7 @@ function update(dt){
     if (f.kind === 'thunder' && !f.done && f.life <= 0.3){
       f.done = true;
       S.shake = Math.max(S.shake, 7);
-      sfx('boom');
+      sfx('thunder', f.x, f.y);
       if (Math.hypot(S.player.x - f.x, S.player.y - f.y) < f.r + RULESET.player.radius) hurtPlayer(f.dmg, false, 'thunder');
       for (const e of S.enemies){
         if (e.dead) continue;
@@ -6060,7 +6831,7 @@ function startRun(mode, starterId){
   tip.classList.add('on');
   clearTimeout(window.__tipT);
   window.__tipT = setTimeout(() => tip.classList.remove('on'), 4200);
-  sfx('level');
+  sfx('start');
   bgmStart(false);
   updateHUD();
 }
@@ -6068,7 +6839,7 @@ function startRun(mode, starterId){
 function pauseGame(){
   if (S.phase !== 'playing') return;
   S.phase = 'paused';
-  bgmStop();
+  bgmPause();
   S.joy.active = false; S.joy.id = null; S.joy.dx = 0; S.joy.dy = 0;
   $('pauseBrief').innerHTML =
     `第 <b>${S.wave}</b> 波 · 斩妖 <b>${S.kills}</b> · 境界 <b>${S.level}</b> · 灵石 <b>${S.gold}</b><br>
@@ -6078,7 +6849,7 @@ function pauseGame(){
 function resumeGame(){
   if (S.phase !== 'paused') return;
   S.phase = 'playing';
-  bgmStart(BGM.boss);
+  bgmResume();
   $('overlayPause').classList.add('hidden');
 }
 function equippedText(){
@@ -6159,7 +6930,7 @@ function endRun(win){
   $('overlayEnd').classList.remove('hidden');
   $('hud').classList.add('hidden');
   bgmStop();
-  sfx(win ? 'level' : 'hurt');
+  sfx(win ? 'ascend' : 'death');
 }
 
 /* =========================================================
@@ -6173,6 +6944,7 @@ function loop(ts){
   lastT = ts;
   if (dt > 0.05) dt = 0.05;
   if (dt <= 0) dt = 0.0001;
+  audioUpdate(dt);
 
   if (S.phase === 'playing' || S.phase === 'waveclear'){ update(dt); updateHUD(); render(); }
   else if (S.phase === 'menu') renderMenuBg();
@@ -6577,6 +7349,7 @@ $('btnAgain').addEventListener('click', () => startRun('endless', S.startWeapon 
 $('btnChange').addEventListener('click', () => {
   $('overlayEnd').classList.add('hidden');
   S.phase = 'menu';
+  bgmMenu();
   refreshBest();
   refreshMetaUI();
   $('overlayStart').classList.remove('hidden');
@@ -6588,6 +7361,7 @@ $('btnInsight').addEventListener('click', buyInsight);
 $('btnShopRefresh').addEventListener('click', refreshShop);
 $('btnHome').addEventListener('click', () => {
   S.phase = 'menu';
+  bgmMenu();
   refreshBest();
   refreshMetaUI();
   $('overlayPick').classList.add('hidden');
@@ -6608,7 +7382,7 @@ $('btnQuit').addEventListener('click', () => {
 });
 $('btnMute').addEventListener('click', e => {
   S.muted = !S.muted;
-  bgmMute(S.muted);
+  audioSetMuted(S.muted);
   e.currentTarget.textContent = '仙乐：' + (S.muted ? '关' : '开');
 });
 
@@ -6915,6 +7689,31 @@ window.__test = {
     let p = 0; for (let i=0;i<BGM.anBuf.length;i++) p = Math.max(p, Math.abs(BGM.anBuf[i]));
     return +p.toFixed(4);
   },
+  audio(){
+    const s = BGM.stems, g = {};
+    if (s) for (const k in s) g[k] = +s[k].gain.value.toFixed(3);
+    return { ready:AUDIO.ready, state: actx ? actx.state : null, muted:AUDIO.muted,
+      vol:Object.assign({}, AUDIO.vol), voices:AUDIO.voices.length, played:AUDIO.played,
+      skipped:AUDIO.skipped, stolen:AUDIO.stolen, errors:AUDIO.errors, maxVoices:AUDIO.maxVoices,
+      mode:BGM.mode, playing:BGM.playing, bpm:BGM.bpm, step:BGM.step, boss:BGM.boss,
+      pendingBoss:BGM.pendingBoss, intensity:+BGM.intensity.toFixed(3),
+      target:BGM.target === undefined ? null : +BGM.target.toFixed(3),
+      stems:g, errs:BGM.errs || 0, hpFilter:+AUDIO.hpFilter.toFixed(2),
+      musicLp: AUDIO.buses && AUDIO.buses.musicLp ? Math.round(AUDIO.buses.musicLp.frequency.value) : null,
+      buses: AUDIO.ready ? { master:+AUDIO.buses.master.gain.value.toFixed(3), music:+AUDIO.buses.music.gain.value.toFixed(3),
+        sfx:+AUDIO.buses.sfx.gain.value.toFixed(3), amb:+AUDIO.buses.amb.gain.value.toFixed(3) } : null,
+      musicGain: BGM.master ? +BGM.master.gain.value.toFixed(3) : null };
+  },
+  mixPeak(){
+    if (!AUDIO.ready || !actx) return -1;
+    if (!AUDIO.an){ AUDIO.an = actx.createAnalyser(); AUDIO.an.fftSize = 2048; AUDIO.buses.master.connect(AUDIO.an);
+      AUDIO.anBuf = new Float32Array(AUDIO.an.fftSize); }
+    AUDIO.an.getFloatTimeDomainData(AUDIO.anBuf);
+    let p = 0; for (let i=0;i<AUDIO.anBuf.length;i++) p = Math.max(p, Math.abs(AUDIO.anBuf[i]));
+    return +p.toFixed(4);
+  },
+  sfxList(){ return Object.keys(SFX_DEF); },
+  play(kind, x, y){ sfx(kind, x, y); return AUDIO.played; },
   wtgt(){
     const o = {}, a2 = {};
     S.slots.forEach((sl, i) => {
