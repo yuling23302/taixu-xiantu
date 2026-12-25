@@ -6805,6 +6805,7 @@ function autoShop(){
     if (S.pendingLevels > 0 && S.offers.length){ chooseOffer(bestOfferIndex()); continue; }
     let idx = -1, bestPrice = -1;
     S.shopOffers.forEach((o, i) => {
+      if (o.kind === 'swap') return;   // 自动走位不主动转修（避免把高重数神通换成低重数）
       if (!o.sold && o.price <= S.gold && o.price > bestPrice){ bestPrice = o.price; idx = i; }
     });
     if (idx < 0) break;
@@ -6850,7 +6851,7 @@ window.__test = {
           if (S.treasureOffers && S.treasureOffers.length){ chooseTreasure(0); continue; }
           if (S.pendingLevels > 0 && S.offers.length){ chooseOffer(bestOfferIndex()); continue; }
           let idx = -1, bp = -1;
-          S.shopOffers.forEach((o, i) => { if (!o.sold && o.price <= S.gold && o.price > bp){ bp = o.price; idx = i; } });
+          S.shopOffers.forEach((o, i) => { if (o.kind === 'swap') return; if (!o.sold && o.price <= S.gold && o.price > bp){ bp = o.price; idx = i; } });
           if (idx < 0) break;
           buyShop(idx);
         }
@@ -6868,7 +6869,7 @@ window.__test = {
   full(){ return { phase:S.phase, wave:S.wave, time:+S.time.toFixed(1), level:S.level, kills:S.kills,
       hp:+S.player.hp.toFixed(1), maxHp:Math.round(S.player.maxHp), gold:S.gold, alive:S.enemies.length,
       pending:S.pendingLevels, tianjie:S.tianjie ? S.tianjie.kind : null,
-      boss:S.boss ? { t:S.boss.type, hp:Math.round(S.boss.hp), max:Math.round(S.boss.maxHp), rage:S.bossRage||0, dashing:S.boss.dash>0 } : null,
+      boss:S.boss ? { t:S.boss.type, hp:Math.round(S.boss.hp), max:Math.round(S.boss.maxHp), rage:S.bossRage||0, dashing:S.boss.dash>0, charge:+(S.boss.charge||0).toFixed(2), move:S.boss.pendingMove||'' } : null,
       treasure:(S.treasureOffers||[]).length, relics:Object.assign({}, S.relics),
       slots:S.slots.filter(Boolean).map(s => s.id + ':' + s.lv),
       passives:Object.keys(S.passiveLv).filter(k => S.passiveLv[k] > 0).map(k => k + ':' + S.passiveLv[k]),
