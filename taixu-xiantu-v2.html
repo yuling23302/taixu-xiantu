@@ -1479,7 +1479,7 @@ const S = {
   level: 1,
   xp: 0,
   xpNeed: RULESET.xp.base,
-  player: { x: A.w/2, y: A.h/2, hp:100, maxHp:100, iframe:0, face:-Math.PI/2, moving:false },
+  player: { x: A.w/2, y: A.h/2, hp:100, maxHp:100, iframe:0, face:Math.PI/2, faceVis:Math.PI/2, moving:false },
   enemies: [], eproj: [], projectiles: [], gems: [], particles: [], texts: [], effects: [], decals: [],
   weaponLv: {}, passiveLv: {}, cds: {}, orbAngle: 0,
   slots: [],                   // 已拥有的武器（无槽位上限、同名唯一）：{id, lv, cd, aim, kick, tgt}
@@ -1519,7 +1519,7 @@ function resetRun(){
   S.gold = RULESET.startGold; S.time = 0; S.kills = 0; S.damageDealt = 0;
   S.level = 1; S.xp = 0; S.xpNeed = RULESET.xp.base;
   const baseHp = RULESET.player.hp + 14 * daoguo('body');
-  S.player = { x: A.w/2, y: A.h/2, hp:baseHp, maxHp:baseHp, iframe:0, face:-Math.PI/2, moving:false };
+  S.player = { x: A.w/2, y: A.h/2, hp:baseHp, maxHp:baseHp, iframe:0, face:Math.PI/2, faceVis:Math.PI/2, moving:false };
   S.enemies.length = 0; S.eproj.length = 0; S.projectiles.length = 0; S.gems.length = 0;
   S.particles.length = 0; S.texts.length = 0; S.effects.length = 0; S.decals.length = 0;
 
@@ -2963,52 +2963,84 @@ const FLOAT_PROPS = ['flame', 'missile', 'cannon'];
 // 只有「能打弹幕」的武器才浮在角色周围；范围/召唤/瞬发类挂在背后的装备架上
 const RING_IDS = ['blade', 'smg', 'shotgun', 'flame', 'missile', 'cannon', 'boomer', 'spike', 'beam', 'drain', 'rune', 'miasma'];
 const PACK_IDS = ['nova', 'orbit', 'bolt', 'strike'];
-// 每把武器从「浮空位置」再往前伸出的枪口长度
-const MUZZLE_ADV = { blade:16, smg:20, shotgun:16, flame:14, missile:18, cannon:14, strike:11, bolt:13, boomer:8,
-                     spike:14, beam:18, drain:12, rune:16, miasma:14 };
+// 每把武器从「浮空位置」再往前伸出的枪口长度（与 v4 造型的实际前端对齐，弹道不再凭空出现）
+const MUZZLE_ADV = { blade:16, smg:15, shotgun:16, flame:12, missile:14, cannon:16, strike:11, bolt:13, boomer:10,
+                     spike:9, beam:15, drain:12, rune:12, miasma:8 };
 
 function floatWeaponIds(){ return FLOAT_GUNS.concat(FLOAT_PROPS).filter(ownedW); }
 
-// 环绕武器（RING_IDS）按持有数量等角距排开，位置固定不公转
-function ringRank(i){
-  const idxs = [];
-  for (let k=0;k<S.slots.length;k++){
-    const sl = S.slots[k];
-    if (sl && RING_IDS.indexOf(sl.id) >= 0) idxs.push(k);
-  }
-  return { rank: idxs.indexOf(i), n: idxs.length };
+// 全部法宝（16 门）都挂在主角背后：以「背向」为中轴排成一道扇弧，
+// 主角转身时整道扇弧跟着转到背后，身前始终留出空档。
+function faceAngle(){
+  const P = S.player;
+  if (!P) return Math.PI / 2;
+  const f = (P.faceVis === undefined || P.faceVis === null) ? P.face : P.faceVis;
+  return (f === undefined || f === null) ? Math.PI / 2 : f;
 }
+function rackSpan(n){ return n <= 1 ? 0 : Math.min(1.78, 1.10 + n * 0.062); }
+function rackRadius(n){ return 33 + Math.max(0, n - 10) * 0.9; }
+const RING_RADIUS = 33;   // 法宝架基准半径
+function slotRadius(idx){ return rackRadius(S.slots.length); }
 function SLOT_ANGLE(i){
-  const { rank, n } = ringRank(i);
-  if (rank < 0) return -Math.PI/2;
-  return -Math.PI/2 + (rank / Math.max(1, n)) * TAU;
+  const n = S.slots.length;
+  if (!n) return -Math.PI / 2;
+  const base = faceAngle() + Math.PI;          // 正后方
+  if (n === 1) return base;
+  const k = (i / (n - 1) - 0.5);               // -0.5 .. 0.5
+  return base + k * rackSpan(n);
 }
-const RING_RADIUS = 46;   // 所有武器统一到同一个环绕半径，位置距离完全一致
-function slotRadius(idx){
-  // 环上武器越多，圈半径越大，保证每件都有地方站（1 件时仍贴着主角）
-  const n = (idx === undefined) ? S.slots.length : ringRank(idx).n;
-  return RING_RADIUS + Math.max(0, n - 4) * 7;
+// 静止时的朝向：一捆法宝始终「头朝上」插在背上（人转身时整捆歪向背后一侧），
+// 每件再张开一点点，像一束插在剑匣里的法宝
+function SLOT_IDLE_ANGLE(i){
+  const a = SLOT_ANGLE(i);
+  const up = -Math.PI / 2 - Math.cos(faceAngle()) * 0.30;   // 大致朝上，略随转身歪
+  let d = ((up - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return a + d * 0.28;                                      // 只往「竖」偏一点，保持互不叠压
 }
 function slotAnchor(idx){
-  const a = SLOT_ANGLE(idx), r = slotRadius(idx);
-  return { x: S.player.x + Math.cos(a)*r, y: S.player.y + Math.sin(a)*r };
+  const a = SLOT_ANGLE(idx), b = faceAngle();
+  const r = slotRadius(idx) + (idx % 2 ? 6.5 : 0);   // 交错两圈，叠出前后层次
+  // 扇心挂在上半身（胸口偏上），不挂在腰上——法宝才不会被身体挡住
+  const px = S.player.x - Math.cos(b) * 2.5;
+  const near = Math.max(0, -Math.sin(b));   // 1 = 背对镜头（法宝朝镜头这一侧）
+  const py = S.player.y - 14 - 8 * near - Math.sin(b) * 2.0;
+  let dx = Math.cos(a) * r, dy = Math.sin(a) * r * 0.58;
+  // 沿「朝向」压扁一点：扇弧贴在后心，而不是一圈完美的圆
+  const dot = dx * Math.cos(b) + dy * Math.sin(b);
+  dx -= Math.cos(b) * dot * 0.18; dy -= Math.sin(b) * dot * 0.18;
+  // 朝向镜头那一半收进来：背对镜头时法宝像「捆在背上」，不会掉到脚前
+  if (dy > 0){ dx *= 0.94; dy *= 0.80; }
+  return { x: px + dx, y: py + dy };
 }
 function floatSlots(){
   const out = [];
-  for (let i=0;i<S.slots.length;i++){
+  const n = S.slots.length;
+  if (!n) return out;
+  // 背上法宝越多，单件越小：整道扇弧的重量保持稳定
+  const fit = n <= 2 ? 1.05 : (n <= 4 ? 0.98 : (n <= 6 ? 0.90 : (n <= 8 ? 0.82 : (n <= 10 ? 0.75 : (n <= 12 ? 0.69 : 0.62)))));
+  for (let i=0;i<n;i++){
     const slot = S.slots[i];
-    if (!slot || RING_IDS.indexOf(slot.id) < 0) continue;
-    const anchor = slotAnchor(i);
-    const a = SLOT_ANGLE(i);
+    if (!slot) continue;
+    const a = SLOT_ANGLE(i), an = slotAnchor(i);
     out.push({
       idx:i, id:slot.id, a, gun: FLOAT_GUNS.indexOf(slot.id) >= 0,
-      x: anchor.x, y: anchor.y,
-      rot: (slot.aim === null || slot.aim === undefined) ? a : slot.aim,
-      scale: FLOAT_GUNS.indexOf(slot.id) >= 0 ? 1.02 : 0.96
+      x: an.x, y: an.y,
+      rot: (slot.aim === null || slot.aim === undefined) ? SLOT_IDLE_ANGLE(i) : slot.aim,
+      depth: 0,
+      scale: (WPN_SCALE[slot.id] || 1) * fit * (n === 1 ? 1.18 : 1)
     });
   }
   return out;
 }
+// 每件法宝的固有尺寸校正：重器收一点，细长器放一点，整体视觉重量齐平
+const WPN_SCALE = { blade:1.12, smg:1.08, shotgun:1.10, flame:1.00, missile:1.06,
+                    cannon:1.02, boomer:1.02, spike:0.98, beam:1.00, drain:1.06,
+                    rune:1.00, miasma:1.04 };
+// 每件法宝的灵气主色（底座、气团、开火光都用它，统一但不雷同）
+const WPN_AURA = { blade:'#bcd3da', smg:'#d3b163', shotgun:'#b6cdd6', flame:'#c8873f',
+                   missile:'#8d9ccc', cannon:'#c9704a', boomer:'#d8b877', spike:'#a8a08a',
+                   beam:'#e2c483', drain:'#68b3aa', rune:'#c8a86a', miasma:'#8fb268',
+                   nova:'#b3c8d2', orbit:'#5fc0b7', bolt:'#8b99cc', strike:'#d8b877' };
 function floatSlot(key){
   if (typeof key === 'number') return floatSlots().find(s => s.idx === key) || null;
   const i = firstSlotOf(key);
@@ -3023,7 +3055,8 @@ function muzzlePoint(key, ang){
     if (key === 'boomer') return { x: P.x + Math.cos(ang || 0)*30, y: P.y + Math.sin(ang || 0)*30 };
     return { x: P.x, y: P.y };
   }
-  const adv = MUZZLE_ADV[sl.id] || 12;
+  // 枪口长度按「挂在背上时的实际缩放」换算，弹道仍从法宝前端出
+  const adv = (MUZZLE_ADV[sl.id] || 12) * (sl.scale || 1);
   const dir = sl.rot;
   return { x: sl.x + Math.cos(dir)*adv, y: sl.y + Math.sin(dir)*adv };
 }
@@ -3359,7 +3392,7 @@ function updateWeapons(dt){
     const inRange = tg ? dist2(tg.x, tg.y, S.player.x, S.player.y) <= Math.pow(engageRange(id, st), 2) : false;
     // 位置固定在自己的槽上，只转自身去瞄准
     const anchor = slotAnchor(i);
-    const want = tg ? Math.atan2(tg.y - anchor.y, tg.x - anchor.x) : SLOT_ANGLE(i);
+    const want = tg ? Math.atan2(tg.y - anchor.y, tg.x - anchor.x) : SLOT_IDLE_ANGLE(i);
     if (slot.aim === null || slot.aim === undefined) slot.aim = want;
     else if (tg) slot.aim = angLerp(slot.aim, want, 1 - Math.pow(0.00002, dt));   // 追目标：快
     else slot.aim = angLerp(slot.aim, want, 1 - Math.pow(0.06, dt));              // 待机：慢转回朝外
@@ -3640,7 +3673,7 @@ function endWave(){
     if (!sl) return;
     sl.tgt = null; sl.aimTgt = null; sl.aimNeed = false; sl.aiming = false;
     sl.cd = 0; sl.kick = 0;
-    sl.aim = SLOT_ANGLE(i);
+    sl.aim = SLOT_IDLE_ANGLE(i);
   });
   S.kick = {};
   addGold(RULESET.waveClearGold(S.wave) + (isEndless() ? S.wave * 2 : 0));
@@ -4315,7 +4348,14 @@ function update(dt){
   P.x = clamp(P.x + mx*moveSpeed()*dt, RULESET.player.radius+6, A.w-RULESET.player.radius-6);
   P.y = clamp(P.y + my*moveSpeed()*dt, RULESET.player.radius+6, A.h-RULESET.player.radius-6);
   P.moving = (mx !== 0 || my !== 0);
-  if (P.moving) P.face = Math.atan2(my, mx);
+  if (P.moving){
+    P.face = Math.atan2(my, mx);
+    // 8 方向：目标朝向吸附到 45° 网格，再平滑过去，转身不生硬也不抖动
+    P.faceTarget = Math.round(P.face / (Math.PI / 4)) * (Math.PI / 4);
+  }
+  if (P.faceVis === undefined || P.faceVis === null) P.faceVis = (P.face === undefined ? Math.PI / 2 : P.face);
+  if (P.faceTarget === undefined) P.faceTarget = P.faceVis;
+  P.faceVis = angLerp(P.faceVis, P.faceTarget, 1 - Math.pow(0.0000015, dt));
 
   if (P.iframe > 0) P.iframe -= dt;
   S.hitFlash = Math.max(0, S.hitFlash - dt*1.4);
@@ -5518,103 +5558,128 @@ function drawFloatText(t){
   ctx.restore();
 }
 
-/* ---------- 11.4 浮空法宝 / 背后灵符环 ---------- */
+/* ---------- 11.4 法宝都挂在背后（随 8 方向转动） ---------- */
+// 法宝架：身后一道浅托弧，把一排法宝收在同一个「架」上，而不是各飘各的
+function drawRackMount(){
+  const n = S.slots.length;
+  if (n < 2) return;
+  const P = S.player;
+  const span = rackSpan(n), base = faceAngle() + Math.PI;
+  const r = rackRadius(n) + 4.0;
+  ctx.save();
+  ctx.translate(P.x, P.y);
+  ctx.globalAlpha = 0.15;
+  ctx.strokeStyle = 'rgba(209,181,121,0.95)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(0, 0, r, base - span / 2, base + span / 2); ctx.stroke();
+  ctx.globalAlpha = 0.07;
+  ctx.beginPath(); ctx.arc(0, 0, r + 2.8, base - span / 2 - 0.05, base + span / 2 + 0.05); ctx.stroke();
+  // 架上两枚墨色托钉：交代「背在背上」的支撑感
+  ctx.globalAlpha = 0.32;
+  ctx.fillStyle = '#1b2023';
+  for (const s of [-1, 1]){
+    const a = base + s * span * 0.34;
+    ctx.beginPath(); ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 1.7, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawSlotWeapon(sl){
   const slot = S.slots[sl.idx];
   const k = (slot && slot.kick) || 0;
   const t = S.time;
-  const bob = Math.sin(t * 2.2 + sl.idx * 1.9) * 1.8;
+  const bob = Math.sin(t * 2.2 + sl.idx * 1.9) * 1.2;
   const pop = 1 + 0.10 * k;
   const x = sl.x, y = sl.y + bob;
+  const aura = WPN_AURA[sl.id] || '#d8b877';
 
-  // 悬浮云纹底座
-  drawGlow(x, y + 10, 22, '#d1b578', 0.16 + 0.08 * Math.sin(t * 2.6 + sl.idx));
-  ctx.save();
-  ctx.translate(x, y + 10);
-  ctx.strokeStyle = 'rgba(209,181,121,0.45)';
-  ctx.lineWidth = 1.4;
-  const a0 = t * 0.9 + sl.idx;
-  ctx.beginPath(); ctx.ellipse(0, 0, 14, 4.4, 0, a0, a0 + 2.4); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(0, 0, 14, 4.4, 0, a0 + Math.PI, a0 + Math.PI + 1.2); ctx.stroke();
+  // 墨晕投影：压住法宝自己的位置
+  drawShadow(x, y + 9.5, 10.5, 0.20 + 0.10 * k);
+
+  // 灵气团：收敛在法宝背后，不糊本体
+  drawGlow(x, y, 12, aura, 0.13 + 0.12 * k);
+
+  // 开火金环
   if (k > 0.02){
-    ctx.strokeStyle = 'rgba(219,190,128,' + (0.55 * k) + ')';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.arc(0, 0, 12 + (1 - k) * 12, 0, TAU); ctx.stroke();
+    ctx.save();
+    ctx.globalAlpha = 0.5 * k;
+    ctx.strokeStyle = 'rgba(226,199,140,1)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y + 8, 9 + (1 - k) * 11, 0, TAU); ctx.stroke();
+    ctx.restore();
   }
-  ctx.restore();
 
+  // 本体
   ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(sl.rot);
-  const solo = S.slots.length === 1 ? 1.16 : 1;
-  ctx.scale(sl.scale * pop * solo, sl.scale * pop * solo);
+  ctx.translate(x, y); ctx.rotate(sl.rot);
+  const s = sl.scale * pop;
+  ctx.scale(s, s);
   drawArtifact(sl.id, k);
   ctx.restore();
 }
 
-// 不浮在环上的阵法类神通：背后悬浮的灵符环
-function drawBackPack(){
-  const P = S.player;
-  const list = [];
-  for (const sl of S.slots) if (sl && PACK_IDS.indexOf(sl.id) >= 0) list.push(sl);
-  if (!list.length) return;
-  const t = S.time;
-  if (S.slots.length === 1){
-    ctx.save();
-    ctx.translate(P.x, P.y - RING_RADIUS - 18);
-    ctx.rotate(aimAngle());
-    ctx.scale(1.3, 1.3);
-    drawArtifact(list[0].id, 0);
-    ctx.restore();
-    return;
-  }
-  const n = list.length;
-  const cols = { nova: '#adc0c9', bolt: '#7e8eb9', orbit: '#67c1b8', strike: '#d3b065' };
-  ctx.save();
-  ctx.translate(P.x, P.y - RING_RADIUS - 24);
-  ctx.strokeStyle = 'rgba(208,178,115,0.4)'; ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.ellipse(0, 4, 20 + n * 4, 6, 0, Math.PI * 0.1, Math.PI * 0.9); ctx.stroke();
-  for (let i = 0; i < n; i++){
-    const f = n === 1 ? 0 : (i / (n - 1) - 0.5);
-    const px = f * 34;
-    const py = f * f * 14 + Math.sin(t * 2.4 + i * 1.3) * 1.6;
-    const col = cols[list[i].id] || '#d3b065';
-    const on = 0.6 + 0.4 * Math.sin(t * 5 + i * 2.1);
-    drawGlow(px, py, 13, col, 0.5 * on);
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(Math.PI / 4 + Math.sin(t * 0.9 + i) * 0.2);
-    ctx.globalAlpha = 0.78 + 0.22 * on;
-    ctx.fillStyle = col;
-    ctx.fillRect(-3.4, -3.4, 6.8, 6.8);
-    ctx.fillStyle = 'rgba(240,234,221,0.85)';
-    ctx.fillRect(-3.4, -3.4, 6.8, 2.6);
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
 function drawLoadoutBack(){
-  drawBackPack();
-  for (const sl of floatSlots()) if (sl.y < S.player.y) drawSlotWeapon(sl);
+  drawRackMount();
+  const back = floatSlots().filter(s => s.y < S.player.y - 1).sort((a, b) => a.y - b.y);
+  for (const sl of back) drawSlotWeapon(sl);
 }
 function drawLoadoutFront(){
-  for (const sl of floatSlots()) if (sl.y >= S.player.y) drawSlotWeapon(sl);
+  const front = floatSlots().filter(s => s.y >= S.player.y - 1).sort((a, b) => a.y - b.y);
+  for (const sl of front) drawSlotWeapon(sl);
 }
 
-/* ---------- 11.5 主角：青衫小修士 ---------- */
+/* ---------- 11.5 主角：宣纸小道人（8 方向 · 水墨重绘 v4） ---------- */
+// 毛边墨线：同一条路径描三遍，外虚内实，模拟宣纸吸墨的笔痕
+function inkBrush(fn, w, color, alpha){
+  const a = alpha === undefined ? 1 : alpha;
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = a * 0.14; ctx.lineWidth = w * 2.05; ctx.beginPath(); fn(); ctx.stroke();
+  ctx.globalAlpha = a * 0.45; ctx.lineWidth = w * 1.02; ctx.beginPath(); fn(); ctx.stroke();
+  ctx.globalAlpha = a;        ctx.lineWidth = Math.max(0.5, w * 0.40); ctx.beginPath(); fn(); ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+function _lim01(v){ return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+// 朝向参数：fa 为屏幕朝向角（0=右，π/2=下/正对镜头，-π/2=上/背对镜头）
 function drawPlayer(P){
   const t = S.time;
   const hasAva = S.avatar && S.avatar.complete && S.avatar.naturalWidth > 0;
   const blink = P.iframe > 0 && Math.floor(t * 24) % 2 === 0;
   const x = P.x, y = P.y;
-  const INK = '#141a1d', PAPER = '#ede4d2', PAPER_M = '#d7d2c2', GREY = '#9aa3a3';
-  const CINN = '#c63c2e', CINN_L = '#e0564a', JADE = '#468a84', JADE_L = '#6fb7ae', GOLD = '#c9a14a', OCHRE = '#8a5a34';
 
-  // ① 足下青黛破笔阵（飞白断线，代替整圈柔光）
+  const INK = '#111719';
+  const INK_M = 'rgba(20,26,29,0.86)';
+  const PAPER = '#f6f0e2';
+  const PAPER_M = '#ded7c6';
+  const JADE = '#3f817b', JADE_L = '#7fc3b9';
+  const CINN = '#c0392b';
+  const GOLD = '#c9a14a', GOLD_L = '#eed79a';
+  const SKIN = '#f9edda', SKIN_D = '#e3c7a1';
+  const OCHRE = '#8a5a34';
+
+  // ---- 朝向：8 方向（-1..1 的连续量，特征按阈值切换） ----
+  const fa = (P.faceVis === undefined || P.faceVis === null)
+    ? (P.face === undefined ? Math.PI / 2 : P.face) : P.faceVis;
+  const sdx = Math.cos(fa), sdy = Math.sin(fa);
+  const backK = Math.max(0, -sdy);           // 1 = 完全背对镜头
+  const sideK = Math.abs(sdx);               // 1 = 完全侧身
+  const sd = sdx >= 0 ? 1 : -1;              // 面朝哪一侧
+  const faceK = _lim01((sdy + 0.34) / 0.84); // 面部可见度
+  const fringe = 1 - faceK;                  // 后脑/刘海覆盖率
+
+  const moving = P.moving;
+  const step = t * (moving ? 9 : 2.2);
+  const hop = moving ? Math.abs(Math.sin(step)) * 2.2 : Math.sin(t * 2.2) * 1.0;
+  const lean = moving ? sdx * 1.5 : 0;                     // 朝行进方向前倾
+  const breath = 1 + Math.sin(t * (moving ? 9 : 2.2)) * (moving ? 0.009 : 0.015);
+  const sway = Math.sin(step) * (moving ? 2.4 : 1.35);
+
+  const bw = 1 - 0.16 * sideK;               // 侧身时躯干收窄
+  const trail = -sdx * 1.5 * sideK;          // 袍摆往背后拖
+
+  /* ① 足下青黛破笔阵 */
   ctx.save();
   ctx.translate(x, y + 6);
   const rr = 25 + Math.sin(t * 2.6) * 1.4;
+  drawGlow(0, 0, 43, JADE, 0.10);
   ctx.strokeStyle = 'rgba(70,138,132,0.55)'; ctx.lineWidth = 1.6;
   ctx.setLineDash([13, 6]); ctx.lineDashOffset = -t * 12;
   ctx.beginPath(); ctx.ellipse(0, 0, rr, rr * 0.46, 0, 0, TAU); ctx.stroke();
@@ -5624,22 +5689,25 @@ function drawPlayer(P){
   ctx.setLineDash([]);
   for (let i = 0; i < 3; i++){
     const a = t * 0.7 + i * TAU / 3;
-    ctx.fillStyle = 'rgba(70,138,132,0.8)';
-    ctx.beginPath(); ctx.arc(Math.cos(a) * (rr + 2), Math.sin(a) * (rr + 2) * 0.46, 1.5, 0, TAU); ctx.fill();
+    const px = Math.cos(a) * (rr + 2), py = Math.sin(a) * (rr + 2) * 0.46;
+    ctx.fillStyle = 'rgba(70,138,132,0.85)';
+    ctx.beginPath(); ctx.arc(px, py, 1.5, 0, TAU); ctx.fill();
+    drawGlow(px, py, 6, JADE_L, 0.14 + 0.07 * Math.sin(t * 3 + i));
   }
   ctx.restore();
 
-  // ② 影子
+  /* ② 影子 */
   drawShadow(x, y + 14, 16, 0.9);
 
-  // ③ 上传画像：原色保留，泥金圆框 + 宣纸毛边 + 青黛玉珠
+  /* ③ 上传画像：原色保留，泥金圆框 + 宣纸毛边 + 青黛玉珠 */
   if (hasAva){
     const AR = 20;
-    drawGlow(x, y, AR + 14, '#468a84', 0.18);
+    drawGlow(x, y, AR + 16, JADE, 0.18);
     ctx.save(); ctx.translate(x, y);
     ctx.beginPath(); ctx.arc(0, 0, AR, 0, TAU); ctx.clip();
     ctx.globalAlpha = blink ? 0.55 : 1;
     ctx.drawImage(S.avatar, -AR, -AR, AR * 2, AR * 2);
+    ctx.globalAlpha = 1;
     ctx.restore();
     ctx.save(); ctx.translate(x, y);
     ctx.globalAlpha = blink ? 0.62 : 1;
@@ -5652,6 +5720,10 @@ function drawPlayer(P){
     const sa = t * 0.9;
     ctx.strokeStyle = 'rgba(237,228,210,0.55)'; ctx.lineWidth = 0.9;
     ctx.beginPath(); ctx.arc(0, 0, AR + 5.2, sa, sa + 1.1); ctx.stroke();
+    ctx.strokeStyle = 'rgba(96,168,158,0.36)'; ctx.lineWidth = 1.2;
+    ctx.setLineDash([9, 9]); ctx.lineDashOffset = t * 9;
+    ctx.beginPath(); ctx.arc(0, 0, AR + 8.2, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
     const gx = -AR * 0.7071, gy = -AR * 0.7071;
     ctx.fillStyle = '#468a84';
     ctx.beginPath(); ctx.arc(gx, gy, 2.6, 0, TAU); ctx.fill();
@@ -5662,18 +5734,13 @@ function drawPlayer(P){
       ctx.save(); ctx.translate(x, y);
       ctx.strokeStyle = 'rgba(198,60,46,' + (0.5 + 0.3 * Math.sin(t * 18)) + ')';
       ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(0, 0, AR + 9 + Math.sin(t * 14) * 2, 0, TAU); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, AR + 12 + Math.sin(t * 14) * 2, 0, TAU); ctx.stroke();
       ctx.restore();
     }
     return;
   }
 
-  // ④ 默认主角：宣纸白道袍小修士（焦墨线 + 留白 + 三处朱砂）
-  const moving = P.moving;
-  const hop = moving ? Math.abs(Math.sin(t * 9)) * 2.2 : Math.sin(t * 2.2) * 1.0;
-  const lean = moving ? Math.cos(P.face) * 1.3 : 0;
-  const sway = Math.sin(t * (moving ? 9 : 2.2)) * (moving ? 2.4 : 1.1);
-
+  /* ④ 默认主角 */
   if (P.iframe > 0){
     ctx.strokeStyle = 'rgba(198,60,46,' + (0.5 + 0.28 * Math.sin(t * 18)) + ')';
     ctx.lineWidth = 1.8;
@@ -5682,182 +5749,466 @@ function drawPlayer(P){
 
   ctx.save();
   ctx.translate(x, y + 12 - hop);
-  ctx.rotate(lean * 0.012);
+  ctx.rotate(lean * 0.010);
+  ctx.scale(1.05, 1.05 * breath);
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
 
-  // 极淡青黛墨晕
-  drawGlow(0, -22, 26, '#468a84', 0.10);
+  drawGlow(0, -20, 26, JADE, 0.10);
+  drawGlow(0, -34, 17, '#f3ecdc', 0.055);
+  drawGlow(0, -40, 19, '#f0e6cd', 0.075);
 
-  // 朱砂①：红发带（身后飘）
-  ctx.strokeStyle = CINN; ctx.lineWidth = 2.1;
-  ctx.beginPath(); ctx.moveTo(-3.6, -53.4);
-  ctx.quadraticCurveTo(-11 - sway, -51, -15.6 - sway * 1.4, -43 + Math.sin(t * 3) * 2); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(-3.6, -53.4);
-  ctx.quadraticCurveTo(-8.4 - sway * 0.6, -47, -9.2 - sway * 0.9, -37.4 + Math.sin(t * 3.4) * 1.6); ctx.stroke();
+  const HY = -38;
+  const hx = sdx * 1.3;                 // 头随朝向微移
+  const hsx = 1 - 0.17 * sideK;         // 头横向收窄（侧脸更立体）
+  const HX = (v) => hx + v * hsx;
 
-  // 左袖（月白垂袖 + 墨线）
-  const lsw = Math.sin(t * (moving ? 9 : 2.2)) * 2.2;
-  ctx.fillStyle = PAPER_M;
+  /* ---- 后发（外轮廓一层墨，背对时更厚） ---- */
+  const hairSway = Math.sin(t * 2.0) * 0.5;
+  const hw = 9.8 + 0.9 * backK;
+  ctx.fillStyle = INK;
   ctx.beginPath();
-  ctx.moveTo(-8, -28);
-  ctx.quadraticCurveTo(-17 - lsw * 0.4, -19, -16 - lsw, -9);
-  ctx.quadraticCurveTo(-12 - lsw, -5.4, -8, -8.4);
+  ctx.moveTo(HX(0), HY - 9.6);
+  ctx.bezierCurveTo(HX(-6.0), HY - 9.5, HX(-10.0), HY - 6.6, HX(-hw), HY - 1.4);
+  ctx.bezierCurveTo(HX(-hw + 0.2), HY + 3.0, HX(-hw + 0.4), HY + 5.8, HX(-hw + 1.4), HY + 8.4 + hairSway * 0.25);
+  ctx.quadraticCurveTo(HX(-4.2), HY + 6.6, HX(0), HY + 6.5);
+  ctx.quadraticCurveTo(HX(4.2), HY + 6.6, HX(hw - 1.4), HY + 8.4 + hairSway * 0.25);
+  ctx.bezierCurveTo(HX(hw - 0.4), HY + 5.8, HX(hw - 0.2), HY + 3.0, HX(hw), HY - 1.4);
+  ctx.bezierCurveTo(HX(10.0), HY - 6.6, HX(6.0), HY - 9.5, HX(0), HY - 9.6);
   ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = 'rgba(20,26,29,0.85)'; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.fillStyle = 'rgba(92,106,110,0.5)';
-  ctx.beginPath(); ctx.moveTo(-16 - lsw, -9); ctx.quadraticCurveTo(-12 - lsw, -5.4, -8, -8.4); ctx.lineTo(-9.4, -10.6); ctx.closePath(); ctx.fill();
 
-  // 道袍主体（宣纸白受光 → 淡墨下摆）
-  const robeG = ctx.createLinearGradient(-6, -30, 6, 4);
-  robeG.addColorStop(0, '#f6f0e2'); robeG.addColorStop(0.5, '#e9e1cf'); robeG.addColorStop(1, '#b9b6a9');
-  ctx.fillStyle = robeG;
-  ctx.beginPath();
-  ctx.moveTo(-7.4, -30);
-  ctx.quadraticCurveTo(-12.4, -18, -12.8, -1.2);
-  ctx.quadraticCurveTo(-6, 4.0, 0, 2.4);
-  ctx.quadraticCurveTo(6, 4.0, 12.8, -1.2);
-  ctx.quadraticCurveTo(12.4, -18, 7.4, -30);
-  ctx.closePath(); ctx.fill();
-  // 右下暗面 wash（裁剪在袍内）
-  ctx.save(); ctx.clip();
-  ctx.fillStyle = 'rgba(92,106,110,0.34)';
-  ctx.beginPath(); ctx.moveTo(2.4, -32); ctx.quadraticCurveTo(9, -14, 5.4, 5); ctx.lineTo(15, 5); ctx.lineTo(15, -32); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = 'rgba(92,106,110,0.18)';
-  ctx.beginPath(); ctx.moveTo(-13, -2); ctx.quadraticCurveTo(-6, 4, 0, 2.6); ctx.quadraticCurveTo(6, 4, 13, -2); ctx.lineTo(13, 5); ctx.lineTo(-13, 5); ctx.closePath(); ctx.fill();
+  /* 朱砂①：红发带（自髻后飘出，随朝向甩到背后） */
+  const rb = Math.sin(t * 2.6) * 2.0 + sway * 0.45;
+  const bx = hx - sd * (2.0 + 1.4 * sideK);
+  inkBrush(() => {
+    ctx.moveTo(bx, HY - 15.4);
+    ctx.quadraticCurveTo(bx - 7 - rb * 0.5, HY - 13, bx - 12 - rb, HY - 5 + Math.sin(t * 3) * 2);
+  }, 2.0, CINN, 0.95);
+  inkBrush(() => {
+    ctx.moveTo(bx, HY - 15.0);
+    ctx.quadraticCurveTo(bx - 4.8 - rb * 0.55, HY - 9, bx - 5.2 - rb * 0.85, HY + 4.2 + Math.sin(t * 3.4) * 1.8);
+  }, 1.4, CINN, 0.85);
+
+  /* ---- 袖子 ---- */
+  const swing = Math.sin(step) * (moving ? 2.4 : 0.9);
+  // 垂袖（sgn=+1 右 / -1 左）
+  const droop = (sgn, hug, wob) => {
+    const w2 = sgn * 1;
+    ctx.beginPath();
+    ctx.moveTo(w2 * 8, -28);
+    ctx.quadraticCurveTo(w2 * (17 + hug * 0.4) + wob, -19, w2 * (16 + hug) + wob, -9);
+    ctx.quadraticCurveTo(w2 * (12 + hug) + wob, -5.4, w2 * 8, -8.4);
+    ctx.quadraticCurveTo(w2 * 7.2, -18, w2 * 8, -28);
+    ctx.closePath();
+  };
+  // 抬袖（持符那侧，只在前向可见）
+  const lift = (sgn, handBob) => {
+    ctx.beginPath();
+    ctx.moveTo(sgn * 8, -28);
+    ctx.quadraticCurveTo(sgn * 15.4, -24, sgn * 16.4, -17 + handBob);
+    ctx.quadraticCurveTo(sgn * 12.6, -13.4 + handBob, sgn * 8.6, -15.8);
+    ctx.quadraticCurveTo(sgn * 8.0, -22, sgn * 8, -28);
+    ctx.closePath();
+  };
+  const sleeveFill = (sgn, g) => {
+    const lg = ctx.createLinearGradient(sgn * 8, -28, sgn * 17, -8);
+    lg.addColorStop(0, sgn > 0 ? '#fbf6e9' : '#ece5d6');
+    lg.addColorStop(0.55, PAPER_M);
+    lg.addColorStop(1, '#bcb9ab');
+    ctx.fillStyle = lg;
+  };
+
+  // 远侧垂袖（被身体压住一点）
+  const farSgn = -sd;
+  ctx.save();
+  ctx.globalAlpha = 0.92;
+  droop(farSgn, -1.2 + swing * 0.35 * farSgn, 0);
+  sleeveFill(farSgn); ctx.fill();
+  inkBrush(() => droop(farSgn, -1.2 + swing * 0.35 * farSgn, 0), 1.4, INK_M, 0.8);
   ctx.restore();
-  // 墨线轮廓
-  ctx.strokeStyle = 'rgba(20,26,29,0.92)'; ctx.lineWidth = 1.8;
+
+  /* ---- 道袍主体 ---- */
+  const robePath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-7.4 * bw, -30);
+    ctx.quadraticCurveTo(-12.4 * bw + trail * 0.5, -18, -12.8 * bw + trail, -1.2);
+    ctx.quadraticCurveTo(-6 + trail * 0.5, 4.0, 0 + trail * 0.15, 2.4);
+    ctx.quadraticCurveTo(6 + trail * 0.5, 4.0, 12.8 * bw + trail, -1.2);
+    ctx.quadraticCurveTo(12.4 * bw + trail * 0.5, -18, 7.4 * bw, -30);
+    ctx.quadraticCurveTo(0, -31.4, -7.4 * bw, -30);
+    ctx.closePath();
+  };
+  const robeG = ctx.createLinearGradient(-7, -32, 8, 4);
+  robeG.addColorStop(0, '#f8f3e6');
+  robeG.addColorStop(0.42, '#f2ecdc');
+  robeG.addColorStop(0.72, '#e4dcc9');
+  robeG.addColorStop(1, '#b8b5a7');
+  robePath(); ctx.fillStyle = robeG; ctx.fill();
+
+  ctx.save(); robePath(); ctx.clip();
+  // 明暗面：随朝向换边，受光始终在面朝的一侧
+  const litX = sd * 1;
+  ctx.fillStyle = 'rgba(92,106,110,0.24)';
   ctx.beginPath();
-  ctx.moveTo(-7.4, -30);
-  ctx.quadraticCurveTo(-12.4, -18, -12.8, -1.2);
-  ctx.quadraticCurveTo(-6, 4.0, 0, 2.4);
-  ctx.quadraticCurveTo(6, 4.0, 12.8, -1.2);
-  ctx.quadraticCurveTo(12.4, -18, 7.4, -30);
-  ctx.stroke();
+  ctx.moveTo(-litX * 2.4, -32); ctx.quadraticCurveTo(-litX * 9, -14, -litX * 5.4, 5);
+  ctx.lineTo(-litX * 15, 5); ctx.lineTo(-litX * 15, -32); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(92,106,110,0.13)';
+  ctx.beginPath(); ctx.moveTo(-13, -2); ctx.quadraticCurveTo(-6, 3.6, 0, 2.4); ctx.quadraticCurveTo(6, 3.6, 13, -2); ctx.lineTo(13, 5); ctx.lineTo(-13, 5); ctx.closePath(); ctx.fill();
+  // 后背中缝（背对时才有）
+  if (backK > 0.25){
+    ctx.globalAlpha = _lim01((backK - 0.25) / 0.4) * 0.55;
+    ctx.strokeStyle = 'rgba(92,106,110,0.9)'; ctx.lineWidth = 1.0;
+    ctx.beginPath(); ctx.moveTo(hx * 0.6, -28); ctx.quadraticCurveTo(hx * 0.6 + trail * 0.3, -12, hx * 0.6 + trail * 0.6, 1); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // 法宝背带：背对镜头时才露出来，交代「这一捆法宝是背在背上」的
+  if (backK > 0.34){
+    ctx.save();
+    ctx.globalAlpha = _lim01((backK - 0.34) / 0.42);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(26,33,36,0.92)'; ctx.lineWidth = 3.0;
+    ctx.beginPath(); ctx.moveTo(-8.2, -29.6); ctx.quadraticCurveTo(-2.4, -21.4, 5.4, -12.4); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(8.2, -29.6); ctx.quadraticCurveTo(2.4, -21.4, -5.4, -12.4); ctx.stroke();
+    ctx.strokeStyle = 'rgba(201,161,74,0.42)'; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(-8.0, -30.6); ctx.quadraticCurveTo(-2.4, -22.4, 5.2, -13.4); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(8.0, -30.6); ctx.quadraticCurveTo(2.4, -22.4, -5.2, -13.4); ctx.stroke();
+    ctx.fillStyle = '#c9a14a';
+    ctx.beginPath(); ctx.arc(0, -21.2, 1.9, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,246,222,0.75)';
+    ctx.beginPath(); ctx.arc(-0.5, -21.8, 0.65, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  // 腰封投影
+  ctx.fillStyle = 'rgba(44,54,58,0.18)';
+  ctx.beginPath(); ctx.moveTo(-10.6 * bw, -12.0); ctx.quadraticCurveTo(0, -10.0, 10.6 * bw, -12.0); ctx.lineTo(10.6 * bw, -9.6); ctx.quadraticCurveTo(0, -7.8, -10.6 * bw, -9.6); ctx.closePath(); ctx.fill();
+  // 衣褶
+  ctx.strokeStyle = 'rgba(92,106,110,0.5)'; ctx.lineWidth = 1.0;
+  ctx.beginPath(); ctx.moveTo(-7, -9.4); ctx.quadraticCurveTo(-4.4, -7.0, -1.6, -9.4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(6.8, -10); ctx.quadraticCurveTo(4.4, -7.6, 2.2, -9.4); ctx.stroke();
+  ctx.strokeStyle = 'rgba(92,106,110,0.28)'; ctx.lineWidth = 0.9;
+  ctx.beginPath(); ctx.moveTo(-9.8, -5.4); ctx.quadraticCurveTo(-9.0, -2.6, -9.6, 0.4); ctx.stroke();
+  ctx.restore();
+
+  inkBrush(robePath, 1.7, INK_M, 0.95);
+  ctx.strokeStyle = 'rgba(255,250,238,0.5)'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(-6.2 * bw, -30.2); ctx.quadraticCurveTo(-8.6 * bw, -27.4, -9.6 * bw, -23.6); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(6.0 * bw, -30.2); ctx.quadraticCurveTo(7.6 * bw, -28.2, 8.4 * bw, -25.4); ctx.stroke();
   // 袍摆青黛滚边
   ctx.strokeStyle = 'rgba(70,138,132,0.85)'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(-11.2, -2.6); ctx.quadraticCurveTo(-6, 2.6, 0, 1.2); ctx.quadraticCurveTo(6, 2.6, 11.2, -2.6); ctx.stroke();
-  // 衣褶两笔淡墨
-  ctx.strokeStyle = 'rgba(92,106,110,0.6)'; ctx.lineWidth = 1.1;
-  ctx.beginPath(); ctx.moveTo(-7, -9.4); ctx.quadraticCurveTo(-4, -7.2, -1.6, -9.4); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(6.8, -10); ctx.quadraticCurveTo(4.4, -7.6, 2.2, -9.4); ctx.stroke();
-  // 交领（墨压青黛）
-  ctx.strokeStyle = 'rgba(20,26,29,0.85)'; ctx.lineWidth = 2.8;
-  ctx.beginPath(); ctx.moveTo(-4.8, -30); ctx.lineTo(0, -22.4); ctx.lineTo(4.8, -30); ctx.stroke();
-  ctx.strokeStyle = JADE; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(-4.8, -30); ctx.lineTo(0, -22.4); ctx.lineTo(4.8, -30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-11.2 * bw + trail, -2.6); ctx.quadraticCurveTo(-6 + trail * 0.5, 2.6, trail * 0.15, 1.2); ctx.quadraticCurveTo(6 + trail * 0.5, 2.6, 11.2 * bw + trail, -2.6); ctx.stroke();
 
-  // 腰封（淡墨带 + 泥金小扣）
+  /* 交领（正面；背对时淡出成后领） */
+  if (faceK > 0.04){
+    ctx.save(); ctx.globalAlpha = faceK;
+    ctx.fillStyle = 'rgba(206,199,182,0.95)';
+    ctx.beginPath(); ctx.moveTo(-5.0 * bw, -30.6); ctx.lineTo(hx * 0.5, -22.0); ctx.lineTo(5.0 * bw, -30.6); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,26,29,0.86)'; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(-4.8 * bw, -30); ctx.lineTo(hx * 0.5, -22.4); ctx.lineTo(4.8 * bw, -30); ctx.stroke();
+    ctx.strokeStyle = JADE; ctx.lineWidth = 1.35;
+    ctx.beginPath(); ctx.moveTo(-4.5 * bw, -29.8); ctx.lineTo(hx * 0.5, -22.7); ctx.lineTo(4.5 * bw, -30); ctx.stroke();
+    ctx.restore();
+  }
+  if (backK > 0.2){
+    ctx.save(); ctx.globalAlpha = _lim01((backK - 0.2) / 0.45);
+    ctx.strokeStyle = 'rgba(20,26,29,0.7)'; ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.moveTo(-5.6 * bw, -30.4); ctx.quadraticCurveTo(hx * 0.5, -26.2, 5.6 * bw, -30.4); ctx.stroke();
+    ctx.strokeStyle = 'rgba(70,138,132,0.8)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(-5.2 * bw, -29.6); ctx.quadraticCurveTo(hx * 0.5, -25.6, 5.2 * bw, -29.6); ctx.stroke();
+    ctx.restore();
+  }
+
+  /* 腰封 + 泥金扣 + 系带 */
   const sashG = ctx.createLinearGradient(0, -15.4, 0, -11.4);
-  sashG.addColorStop(0, '#8b9598'); sashG.addColorStop(1, '#4a555a');
-  ctx.fillStyle = sashG; ctx.fillRect(-9.6, -15.4, 19.2, 4.0);
-  ctx.strokeStyle = 'rgba(20,26,29,0.85)'; ctx.lineWidth = 1.1; ctx.strokeRect(-9.6, -15.4, 19.2, 4.0);
-  ctx.fillStyle = GOLD; ctx.fillRect(-2.2, -15.0, 4.4, 3.2);
-  ctx.fillStyle = 'rgba(20,26,29,0.55)'; ctx.fillRect(-0.5, -15.0, 1.0, 3.2);
-
-  // 腰间玉佩（青黛环）
-  ctx.strokeStyle = JADE; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(5.4, -8.4, 2.6, 0, TAU); ctx.stroke();
-  ctx.fillStyle = 'rgba(237,228,210,0.9)';
-  ctx.beginPath(); ctx.arc(5.4, -8.4, 0.9, 0, TAU); ctx.fill();
-  // 腰间小葫芦（赭石 + 朱砂②塞）
-  ctx.fillStyle = OCHRE;
-  ctx.beginPath(); ctx.arc(-8.4, -8.6, 2.7, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(-8.4, -11.9, 1.8, 0, TAU); ctx.fill();
-  ctx.strokeStyle = 'rgba(20,26,29,0.85)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(-8.4, -8.6, 2.7, 0, TAU); ctx.stroke();
-  ctx.beginPath(); ctx.arc(-8.4, -11.9, 1.8, 0, TAU); ctx.stroke();
-  ctx.fillStyle = 'rgba(237,228,210,0.65)';
-  ctx.beginPath(); ctx.arc(-9.3, -9.5, 0.8, 0, TAU); ctx.fill();
-  ctx.fillStyle = CINN; ctx.fillRect(-9.3, -14.4, 1.8, 1.5);
-
-  // 右袖抬起 + 指尖灵符
-  const handBob = Math.sin(t * 3 + 1) * 1.2;
-  ctx.fillStyle = PAPER_M;
+  sashG.addColorStop(0, '#93a09f'); sashG.addColorStop(0.55, '#7b898b'); sashG.addColorStop(1, '#4a555a');
+  ctx.fillStyle = sashG;
   ctx.beginPath();
-  ctx.moveTo(8, -28);
-  ctx.quadraticCurveTo(15.4, -24, 16.4, -17 + handBob);
-  ctx.quadraticCurveTo(12.6, -13.4 + handBob, 8.6, -15.8);
+  ctx.moveTo(-9.6 * bw, -15.4);
+  ctx.quadraticCurveTo(0, -14.2, 9.6 * bw, -15.4);
+  ctx.quadraticCurveTo(9.7 * bw, -12.8, 9.4 * bw, -11.4);
+  ctx.quadraticCurveTo(0, -10.0, -9.4 * bw, -11.4);
+  ctx.quadraticCurveTo(-9.7 * bw, -12.8, -9.6 * bw, -15.4);
   ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = 'rgba(20,26,29,0.85)'; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.fillStyle = '#f1dcc2';
-  ctx.beginPath(); ctx.arc(16.4, -19 + handBob, 2.6, 0, TAU); ctx.fill();
-  ctx.strokeStyle = 'rgba(20,26,29,0.7)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.strokeStyle = 'rgba(20,26,29,0.78)'; ctx.lineWidth = 0.95; ctx.stroke();
+  ctx.fillStyle = GOLD;
+  ctx.beginPath(); ctx.moveTo(-2.2, -15.0); ctx.lineTo(2.2, -15.0); ctx.lineTo(1.9, -12.0); ctx.lineTo(-1.9, -12.0); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = GOLD_L; ctx.fillRect(-1.5, -14.6, 3.0, 0.9);
+  ctx.strokeStyle = 'rgba(20,26,29,0.5)'; ctx.lineWidth = 0.65;
+  ctx.beginPath(); ctx.moveTo(0, -14.2); ctx.lineTo(0, -12.4); ctx.stroke();
 
-  // 悬浮灵符（宣纸底 + 朱砂纹 + 泥金微光）
-  const tx = 21.4 + Math.sin(t * 2.2) * 1.2, ty = -25 + handBob * 1.4;
-  drawGlow(tx, ty, 9, '#c9a14a', 0.42);
-  ctx.save();
-  ctx.translate(tx, ty);
-  ctx.rotate(0.16 + Math.sin(t * 2.6) * 0.1);
-  ctx.fillStyle = '#e3d5b8'; ctx.fillRect(-3.2, -5.4, 6.4, 10.8);
-  ctx.strokeStyle = 'rgba(20,26,29,0.8)'; ctx.lineWidth = 1; ctx.strokeRect(-3.2, -5.4, 6.4, 10.8);
-  ctx.strokeStyle = CINN; ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.moveTo(0, -3.6); ctx.lineTo(0, 3.8); ctx.moveTo(-1.8, -1); ctx.lineTo(1.8, -1); ctx.moveTo(-1.6, 1.8); ctx.lineTo(1.6, 1.4); ctx.stroke();
+  // 系带（结在背后侧，正对时偏左）
+  const knotX = -3.0 - sd * 2.6 * sideK;
+  const ts = Math.sin(t * 2.4) * 1.3 + sway * 0.35;
+  ctx.fillStyle = '#5f7073';
+  ctx.beginPath(); ctx.ellipse(knotX, -12.4, 1.5, 1.05, 0.2, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(20,26,29,0.55)'; ctx.lineWidth = 0.6; ctx.stroke();
+  inkBrush(() => {
+    ctx.moveTo(knotX - 0.4, -12.0);
+    ctx.quadraticCurveTo(knotX - 2.2 - ts * 0.4, -9.6, knotX - 1.4 - ts, -7.2);
+  }, 1.25, 'rgba(58,90,88,0.95)', 0.85);
+  inkBrush(() => {
+    ctx.moveTo(knotX + 0.6, -11.8);
+    ctx.quadraticCurveTo(knotX - 0.4 - ts * 0.5, -9.8, knotX + 0.8 - ts * 0.8, -8.2);
+  }, 1.0, 'rgba(72,104,100,0.8)', 0.72);
+
+  // 玉佩（右腰，右侧只在此侧朝前时看得见）
+  const jadeA = _lim01(0.35 + 0.9 * sdx) * (0.35 + 0.65 * faceK);
+  if (jadeA > 0.05){
+    ctx.save(); ctx.globalAlpha = jadeA;
+    const jx = 5.4 * bw + trail * 0.3;
+    ctx.strokeStyle = 'rgba(70,138,132,0.5)'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(jx, -11.4); ctx.lineTo(jx, -10.6); ctx.stroke();
+    ctx.strokeStyle = JADE; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(jx, -8.4, 2.2, 0, TAU); ctx.stroke();
+    ctx.fillStyle = 'rgba(237,228,210,0.92)';
+    ctx.beginPath(); ctx.arc(jx, -8.4, 0.85, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(127,195,185,0.5)'; ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.arc(jx, -8.4, 1.55, Math.PI * 1.1, Math.PI * 1.6); ctx.stroke();
+    ctx.restore();
+  }
+  // 小葫芦（左腰）
+  const gourdA = _lim01(0.35 - 0.9 * sdx) * (0.35 + 0.65 * faceK);
+  if (gourdA > 0.05){
+    ctx.save(); ctx.globalAlpha = gourdA;
+    const gx2 = -8.4 * bw + trail * 0.3;
+    ctx.fillStyle = OCHRE;
+    ctx.beginPath(); ctx.arc(gx2, -8.6, 2.5, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(gx2, -11.6, 1.65, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,26,29,0.75)'; ctx.lineWidth = 0.85;
+    ctx.beginPath(); ctx.arc(gx2, -8.6, 2.5, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(gx2, -11.6, 1.65, 0, TAU); ctx.stroke();
+    ctx.fillStyle = 'rgba(237,228,210,0.6)';
+    ctx.beginPath(); ctx.arc(gx2 - 0.8, -9.4, 0.75, 0, TAU); ctx.fill();
+    ctx.fillStyle = CINN; ctx.fillRect(gx2 - 0.8, -13.8, 1.6, 1.4);
+    ctx.restore();
+  }
+
+  /* ---- 抬袖 + 指尖灵符（只在前向可见，背对时收手） ---- */
+  const handBob = Math.sin(t * 3 + 1) * 1.2;
+  // 近侧垂袖（正面时被抬袖压住，侧身补齐）
+  if (faceK < 0.96){
+    ctx.save(); ctx.globalAlpha = (1 - faceK) * 0.95;
+    droop(sd, 0, swing * sd * 0.4);
+    sleeveFill(sd); ctx.fill();
+    inkBrush(() => droop(sd, 0, swing * sd * 0.4), 1.4, INK_M, 0.78);
+    ctx.restore();
+  }
+  if (faceK > 0.06){
+    ctx.save(); ctx.globalAlpha = faceK;
+    lift(sd, handBob);
+    const lg2 = ctx.createLinearGradient(sd * 8, -28, sd * 17, -14);
+    lg2.addColorStop(0, '#fbf6e9'); lg2.addColorStop(0.55, PAPER_M); lg2.addColorStop(1, '#bcb9ab');
+    ctx.fillStyle = lg2; ctx.fill();
+    inkBrush(() => lift(sd, handBob), 1.5, INK_M, 0.9);
+    ctx.strokeStyle = 'rgba(70,138,132,0.72)'; ctx.lineWidth = 1.35;
+    ctx.beginPath(); ctx.moveTo(sd * 15.6, -17.2 + handBob); ctx.quadraticCurveTo(sd * 13.0, -14.6 + handBob, sd * 10.2, -15.4); ctx.stroke();
+    // 手
+    ctx.fillStyle = '#f1dcc2';
+    ctx.beginPath(); ctx.arc(sd * 16.5, -18.4 + handBob, 2.6, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,26,29,0.5)'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(sd * 16.5, -18.4 + handBob, 2.6, -0.25, Math.PI * 1.1); ctx.stroke();
+    ctx.restore();
+
+    // 悬浮灵符
+    const txx = sd * (21.6 + Math.sin(t * 2.2) * 1.1), tyy = -25 + handBob * 1.3;
+    ctx.save(); ctx.globalAlpha = faceK;
+    drawGlow(txx, tyy, 10, GOLD, 0.32 + 0.10 * Math.sin(t * 3.4));
+    ctx.globalAlpha = faceK;
+    ctx.translate(txx, tyy);
+    ctx.rotate(sd * (0.16 + Math.sin(t * 2.6) * 0.09));
+    ctx.fillStyle = '#e4d7bc';
+    ctx.beginPath(); ctx.moveTo(-3.1, -5.4); ctx.lineTo(3.1, -5.0); ctx.lineTo(3.1, 5.0); ctx.lineTo(-3.1, 5.4); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,26,29,0.72)'; ctx.lineWidth = 0.9; ctx.stroke();
+    ctx.strokeStyle = 'rgba(189,58,44,0.92)'; ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, -3.6); ctx.lineTo(0, 3.8);
+    ctx.moveTo(-1.8, -1.0); ctx.lineTo(1.8, -1.0);
+    ctx.moveTo(-1.6, 1.8); ctx.lineTo(1.6, 1.4);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(201,161,74,0.55)'; ctx.lineWidth = 0.65;
+    ctx.beginPath(); ctx.moveTo(-2.0, -4.4); ctx.lineTo(2.0, -4.0); ctx.stroke();
+    ctx.restore();
+  }
+
+  /* ---- 头 ---- */
+  // 后颈（背对时露一线肤色）
+  if (backK > 0.2){
+    ctx.save(); ctx.globalAlpha = _lim01((backK - 0.2) / 0.5);
+    ctx.fillStyle = SKIN_D;
+    ctx.beginPath(); ctx.ellipse(hx, HY + 8.6, 4.6 * hsx, 2.2, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  const facePath = () => {
+    ctx.beginPath();
+    ctx.moveTo(HX(-8.7), HY - 0.2);
+    ctx.bezierCurveTo(HX(-8.8), HY + 5.4, HX(-4.6), HY + 8.9, HX(0), HY + 9.0);
+    ctx.bezierCurveTo(HX(4.6), HY + 8.9, HX(8.8), HY + 5.4, HX(8.7), HY - 0.2);
+    ctx.bezierCurveTo(HX(8.7), HY - 5.6, HX(4.9), HY - 8.8, HX(0), HY - 8.8);
+    ctx.bezierCurveTo(HX(-4.9), HY - 8.8, HX(-8.7), HY - 5.6, HX(-8.7), HY - 0.2);
+    ctx.closePath();
+  };
+  // 耳（远侧的只在正面时露出）
+  ctx.fillStyle = SKIN_D;
+  ctx.beginPath(); ctx.ellipse(HX(sd * 8.6), HY + 0.2, 1.2, 1.85, 0, 0, TAU); ctx.fill();
+  if (faceK > 0.45){
+    ctx.save(); ctx.globalAlpha = faceK;
+    ctx.beginPath(); ctx.ellipse(HX(-sd * 8.6), HY + 0.2, 1.2, 1.85, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  const skinG = ctx.createLinearGradient(HX(-6), HY - 8, HX(6), HY + 9);
+  skinG.addColorStop(0, '#fdf5e4'); skinG.addColorStop(0.5, SKIN); skinG.addColorStop(1, SKIN_D);
+  facePath(); ctx.fillStyle = skinG; ctx.fill();
+  ctx.save(); facePath(); ctx.clip();
+  ctx.fillStyle = 'rgba(180,138,96,0.16)';
+  ctx.beginPath(); ctx.moveTo(HX(-sd * 3.4), HY - 10); ctx.quadraticCurveTo(HX(-sd * 9.6), HY, HX(-sd * 4.4), HY + 10); ctx.lineTo(HX(-sd * 11), HY + 10); ctx.lineTo(HX(-sd * 11), HY - 10); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(120,96,74,0.12)';
+  ctx.beginPath(); ctx.ellipse(hx, HY - 4.0, 8.4 * hsx, 2.8, 0, 0, TAU); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(20,26,29,0.45)'; ctx.lineWidth = 1.05;
+  ctx.beginPath(); ctx.moveTo(HX(-8.6), HY + 1.8); ctx.bezierCurveTo(HX(-8.4), HY + 6.4, HX(-4.5), HY + 8.9, HX(0), HY + 9.0); ctx.bezierCurveTo(HX(4.5), HY + 8.9, HX(8.4), HY + 6.4, HX(8.6), HY + 1.8); ctx.stroke();
+
+  // 五官（随脸转开而淡出；纯侧身只留朝向一侧）
+  if (faceK > 0.08){
+    ctx.save(); ctx.globalAlpha = faceK;
+    const eyeGap = 3.7 * (1 - 0.30 * sideK);
+    const eyeC = hx + sdx * 3.0;
+    const eNear = eyeC + sd * eyeGap, eFar = eyeC - sd * eyeGap;
+    const blinkEye = ((t * 0.5) % 3.8) > 3.62;
+    const eyeOne = (ex, k) => {
+      if (blinkEye){
+        ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(ex - 1.5, HY - 0.2); ctx.lineTo(ex + 1.5, HY - 0.2); ctx.stroke();
+        return;
+      }
+      ctx.fillStyle = INK;
+      ctx.beginPath(); ctx.ellipse(ex, HY - 0.2, 1.72, 2.32, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(96,168,158,0.22)';
+      ctx.beginPath(); ctx.ellipse(ex, HY + 1.1, 1.0, 0.85, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(237,228,210,0.96)';
+      ctx.beginPath(); ctx.arc(ex - 0.5 * k, HY - 1.1, 0.66, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,252,244,0.55)';
+      ctx.beginPath(); ctx.arc(ex + 0.55 * k, HY + 0.7, 0.35, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(17,23,25,0.75)'; ctx.lineWidth = 0.85;
+      ctx.beginPath(); ctx.moveTo(ex + k * 1.6, HY - 1.5); ctx.lineTo(ex + k * 2.5, HY - 2.2); ctx.stroke();
+    };
+    eyeOne(eNear, sd);
+    if (sideK < 0.80) eyeOne(eFar, -sd);
+    // 腮红
+    for (const e of (sideK < 0.72 ? [-1, 1] : [sd])){
+      const ex = eyeC + e * 3.0 * (1 - 0.22 * sideK);
+      const bgd = ctx.createRadialGradient(ex, HY + 3.8, 0, ex, HY + 3.8, 2.4);
+      bgd.addColorStop(0, 'rgba(198,74,60,0.22)'); bgd.addColorStop(1, 'rgba(198,74,60,0)');
+      ctx.fillStyle = bgd; ctx.beginPath(); ctx.arc(ex, HY + 3.8, 2.4, 0, TAU); ctx.fill();
+    }
+    // 鼻（侧脸时挑出一点鼻影）
+    ctx.strokeStyle = 'rgba(150,110,84,0.38)'; ctx.lineWidth = 0.75;
+    ctx.beginPath(); ctx.moveTo(hx + sd * 0.7, HY + 2.4); ctx.lineTo(hx + sd * 1.0, HY + 3.2); ctx.stroke();
+    if (sideK > 0.62){
+      ctx.fillStyle = 'rgba(249,237,218,0.95)';
+      ctx.beginPath(); ctx.ellipse(HX(sd * 8.0), HY + 2.6, 1.5, 1.35, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(20,26,29,0.28)'; ctx.lineWidth = 0.7;
+      ctx.beginPath(); ctx.arc(HX(sd * 8.0), HY + 2.6, 1.5, -0.9, 1.5); ctx.stroke();
+    }
+    // 嘴
+    ctx.strokeStyle = 'rgba(150,78,66,0.78)'; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(hx + sd * 0.6 - 1.6, HY + 5.2); ctx.quadraticCurveTo(hx + sd * 0.6, HY + 6.3, hx + sd * 0.6 + 1.6, HY + 5.2); ctx.stroke();
+    ctx.fillStyle = 'rgba(198,96,86,0.24)';
+    ctx.beginPath(); ctx.ellipse(hx + sd * 0.6, HY + 5.8, 1.05, 0.5, 0, 0, TAU); ctx.fill();
+    // 眉心朱砂
+    ctx.fillStyle = CINN;
+    ctx.beginPath(); ctx.arc(hx, HY - 4.4, 0.92, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(224,86,74,0.42)';
+    ctx.beginPath(); ctx.arc(hx, HY - 4.4, 1.85, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
+  /* 头发：刘海随转身覆盖后脑（fringe=1 时整颗头都是发） */
+  ctx.save(); facePath(); ctx.clip();
+  ctx.fillStyle = INK;
+  const coverY = HY - 8.9 + 17.9 * (0.34 + 0.66 * fringe);
+  ctx.beginPath();
+  ctx.moveTo(HX(-12), HY - 12);
+  ctx.lineTo(HX(12), HY - 12);
+  ctx.lineTo(HX(12), coverY - 1.4);
+  // 发梢：正面是三道尖，转过去越来越平
+  const wave = (1 - fringe) * 2.2;
+  ctx.quadraticCurveTo(HX(6.4), coverY - 1.2 - wave * 0.4, HX(4.2), coverY + 0.4 - wave);
+  ctx.quadraticCurveTo(HX(2.4), coverY - 2.2 - wave * 0.5, HX(0.6), coverY + 0.2 - wave * 0.9);
+  ctx.quadraticCurveTo(HX(-1.6), coverY - 2.4 - wave * 0.5, HX(-3.4), coverY + 0.4 - wave);
+  ctx.quadraticCurveTo(HX(-6.0), coverY - 1.4 - wave * 0.3, HX(-12), coverY - 0.6);
+  ctx.closePath(); ctx.fill();
   ctx.restore();
 
-  // 头（宣纸肤色 + 下颌墨线）
-  const skinG = ctx.createLinearGradient(0, -47, 0, -30);
-  skinG.addColorStop(0, '#f8ecd8'); skinG.addColorStop(1, '#e6cfae');
-  ctx.fillStyle = skinG;
-  ctx.beginPath(); ctx.arc(0, -38, 8.8, 0, TAU); ctx.fill();
-  ctx.strokeStyle = 'rgba(20,26,29,0.85)'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(0, -38, 8.8, -0.35, Math.PI + 0.35); ctx.stroke();
-  // 眼（焦墨瞳 + 纸白点）
-  const blinkE = Math.sin(t * 1.1) > 0.985;
-  if (blinkE){
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(-5.2, -38.2); ctx.lineTo(-2.2, -38.2); ctx.moveTo(2.2, -38.2); ctx.lineTo(5.2, -38.2); ctx.stroke();
-  } else {
-    for (const ex of [-3.7, 3.7]){
-      ctx.fillStyle = INK;
-      ctx.beginPath(); ctx.ellipse(ex, -38.2, 1.7, 2.3, 0, 0, TAU); ctx.fill();
-      ctx.fillStyle = 'rgba(237,228,210,0.95)';
-      ctx.beginPath(); ctx.arc(ex - 0.5, -39.1, 0.62, 0, TAU); ctx.fill();
-    }
+  // 鬓发
+  const lockSway = Math.sin(t * 2.1) * 0.5;
+  ctx.fillStyle = INK;
+  const lockA = 1, lockB = faceK > 0.5 ? 1 : 0.55 + 0.45 * (1 - sideK);
+  ctx.save(); ctx.globalAlpha = lockA;
+  ctx.beginPath();
+  ctx.moveTo(HX(sd * 8.8), HY - 1.6); ctx.quadraticCurveTo(HX(sd * 9.8), HY + 5.4, HX(sd * 7.8) - sd * lockSway, HY + 9.6);
+  ctx.quadraticCurveTo(HX(sd * 8.2), HY + 4.0, HX(sd * 7.4), HY - 2.6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.save(); ctx.globalAlpha = lockB;
+  ctx.beginPath();
+  ctx.moveTo(HX(-sd * 8.8), HY - 1.6); ctx.quadraticCurveTo(HX(-sd * 9.8), HY + 5.4, HX(-sd * 7.8) + sd * lockSway, HY + 9.6);
+  ctx.quadraticCurveTo(HX(-sd * 8.2), HY + 4.0, HX(-sd * 7.4), HY - 2.6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // 发亮
+  ctx.strokeStyle = 'rgba(154,163,163,' + (0.5 * (0.4 + 0.6 * (1 - fringe))) + ')'; ctx.lineWidth = 1.1;
+  ctx.beginPath(); ctx.arc(hx, HY - 2.0, 7.0 * hsx, Math.PI * 1.15, Math.PI * 1.45); ctx.stroke();
+  ctx.strokeStyle = 'rgba(154,163,163,0.24)'; ctx.lineWidth = 0.9;
+  ctx.beginPath(); ctx.arc(hx, HY - 2.0, 5.0 * hsx, Math.PI * 1.18, Math.PI * 1.42); ctx.stroke();
+
+  // 肩前两缕长发（正面才在肩前，背后时收进轮廓）
+  const strandS = Math.sin(t * 1.9 + 0.6) * 0.9 + sway * 0.22;
+  const strandA = _lim01(0.15 + 0.9 * faceK);
+  for (const dir of [-1, 1]){
+    ctx.save(); ctx.globalAlpha = strandA * (dir === sd ? 1 : 0.75);
+    const sx = hx + dir * 8.2 * hsx, sy = HY + 3.8;
+    const ex = hx + dir * (7.0 + strandS * 0.7), ey = HY + 19.6;
+    ctx.beginPath();
+    ctx.moveTo(sx - dir * 1.0, sy);
+    ctx.bezierCurveTo(hx + dir * 10.4, HY + 9.6, hx + dir * 9.4, HY + 15.2, ex, ey);
+    ctx.bezierCurveTo(hx + dir * 8.4, HY + 14.6, hx + dir * 8.9, HY + 9.2, sx + dir * 0.2, sy);
+    ctx.closePath();
+    ctx.fillStyle = INK; ctx.fill();
+    ctx.restore();
   }
-  // 腮红（朱砂极淡）+ 朱砂③眉心点
-  ctx.fillStyle = 'rgba(198,60,46,0.10)';
-  ctx.beginPath(); ctx.ellipse(-5.4, -35.8, 2.0, 1.2, 0, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(5.4, -35.8, 2.0, 1.2, 0, 0, TAU); ctx.fill();
-  ctx.fillStyle = CINN;
-  ctx.beginPath(); ctx.arc(0, -42.4, 1.0, 0, TAU); ctx.fill();
-  // 嘴
-  ctx.strokeStyle = 'rgba(120,70,60,0.7)'; ctx.lineWidth = 0.9;
-  ctx.beginPath(); ctx.arc(0, -34.6, 1.8, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
 
-  // 头发（焦墨：刘海 + 鬓发 + 道髻）
+  // 道髻（转到背后就居中偏大）
+  const bunX = hx - sd * 2.4 * sideK, bunR = 4.4 + 0.5 * backK;
   ctx.fillStyle = INK;
-  ctx.beginPath();
-  ctx.arc(0, -40.4, 9.0, Math.PI * 1.02, Math.PI * 1.98);
-  ctx.quadraticCurveTo(6.4, -41.6, 4.2, -38.2);
-  ctx.quadraticCurveTo(2.4, -41.2, 0, -39.4);
-  ctx.quadraticCurveTo(-2.4, -41.2, -4.2, -38.2);
-  ctx.quadraticCurveTo(-6.4, -41.6, -9.0, -40.4);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(-8.8, -39.6); ctx.quadraticCurveTo(-9.8, -33, -7.8, -29.6); ctx.quadraticCurveTo(-8.2, -34.4, -7.4, -37.4); ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(8.8, -39.6); ctx.quadraticCurveTo(9.8, -33, 7.8, -29.6); ctx.quadraticCurveTo(8.2, -34.4, 7.4, -37.4); ctx.closePath(); ctx.fill();
-  // 淡墨发丝（一笔飞白）
-  ctx.strokeStyle = 'rgba(154,163,163,0.55)'; ctx.lineWidth = 1.1;
-  ctx.beginPath(); ctx.arc(0, -40, 7.0, Math.PI * 1.15, Math.PI * 1.45); ctx.stroke();
-  // 道髻
-  ctx.fillStyle = INK;
-  ctx.beginPath(); ctx.arc(0, -50.4, 4.4, 0, TAU); ctx.fill();
-  ctx.strokeStyle = 'rgba(154,163,163,0.5)'; ctx.lineWidth = 1.1;
-  ctx.beginPath(); ctx.arc(0, -50.4, 3.2, Math.PI * 1.1, Math.PI * 1.5); ctx.stroke();
-  // 玉簪（泥金 + 青黛玉珠）
-  ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(-7.4, -51.2); ctx.lineTo(7.4, -49.6); ctx.stroke();
+  ctx.beginPath(); ctx.arc(bunX, HY - 12.4, bunR, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(154,163,163,0.45)'; ctx.lineWidth = 1.0;
+  ctx.beginPath(); ctx.arc(bunX, HY - 12.4, bunR * 0.72, Math.PI * 1.1, Math.PI * 1.5); ctx.stroke();
+  ctx.strokeStyle = 'rgba(201,161,74,0.60)'; ctx.lineWidth = 1.1;
+  ctx.beginPath(); ctx.moveTo(bunX - 3.6, HY - 9.8); ctx.quadraticCurveTo(bunX, HY - 8.6, bunX + 3.6, HY - 9.8); ctx.stroke();
+
+  // 玉簪（随侧身倾斜）
+  ctx.save();
+  ctx.translate(bunX, HY - 13.0);
+  ctx.rotate(-0.10 - sd * 0.26 * sideK + Math.sin(t * 1.5) * 0.015);
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 1.9;
+  ctx.beginPath(); ctx.moveTo(-7.4, 1.3); ctx.lineTo(7.4, -1.2); ctx.stroke();
+  ctx.strokeStyle = GOLD_L; ctx.lineWidth = 0.7;
+  ctx.beginPath(); ctx.moveTo(-7.0, 0.7); ctx.lineTo(7.0, -1.8); ctx.stroke();
   ctx.fillStyle = JADE_L;
-  ctx.beginPath(); ctx.arc(7.6, -49.5, 1.7, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(7.6, -1.4, 1.75, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(20,26,29,0.45)'; ctx.lineWidth = 0.55;
+  ctx.beginPath(); ctx.arc(7.6, -1.4, 1.75, 0, TAU); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,252,244,0.9)';
+  ctx.beginPath(); ctx.arc(7.0, -2.1, 0.58, 0, TAU); ctx.fill();
+  ctx.restore();
+  const dang = Math.sin(t * 2.0 + 0.4) * 0.65;
+  ctx.strokeStyle = 'rgba(201,161,74,0.7)'; ctx.lineWidth = 0.7;
+  ctx.beginPath(); ctx.moveTo(bunX - 4.6, HY - 11.8); ctx.quadraticCurveTo(bunX - 5.6 + dang * 0.4, HY - 10.2, bunX - 5.2 + dang, HY - 8.6); ctx.stroke();
+  ctx.fillStyle = CINN;
+  ctx.beginPath(); ctx.arc(bunX - 5.2 + dang, HY - 8.3, 0.9, 0, TAU); ctx.fill();
 
-  // 环绕灵气点（青黛 / 泥金各一，克制）
+  /* 环绕灵气点 */
   for (let i = 0; i < 2; i++){
     const a = t * 1.5 + i * Math.PI + 0.6;
-    drawGlow(Math.cos(a) * 18, -24 + Math.sin(a) * 7, 5, i === 0 ? '#468a84' : '#c9a14a', 0.32 + 0.18 * Math.sin(t * 3 + i));
+    drawGlow(Math.cos(a) * 18, -24 + Math.sin(a) * 7, 5, i === 0 ? JADE : GOLD, 0.30 + 0.16 * Math.sin(t * 3 + i));
   }
+
   ctx.restore();
 }
 
@@ -6483,373 +6834,524 @@ function drawAbyssLord(e, r, t, fx){
   ctx.restore();
 }
 
-/* ---------- 11.7 法宝造型（16 门神通的浮空法宝） ---------- */
+/* ---------- 11.7 法宝造型（16 门神通的浮空法宝 · v4 水墨重制） ---------- */
+// 统一语言：焦墨描边 + 纸白高光 + 青黛暗面；光晕收敛，本体先立住再谈光
+function ink(w, a){
+  ctx.strokeStyle = 'rgba(14,20,24,' + (a === undefined ? 0.68 : a) + ')';
+  ctx.lineWidth = w || 1.4;
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.stroke();
+}
+// 三段立体渐变
+function bodyGrad(x0, y0, x1, y1, c0, c1, c2){
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  g.addColorStop(0, c0); g.addColorStop(0.55, c1); g.addColorStop(1, c2);
+  return g;
+}
+
 function swordTool(cx, cy, len, ang, bladeCol, tassel){
   ctx.save();
   ctx.translate(cx, cy); if (ang) ctx.rotate(ang);
-  const hw = Math.max(1.8, len * 0.085);
-  const bg = ctx.createLinearGradient(-len * 0.1, 0, len, 0);
-  bg.addColorStop(0, '#cad7dc'); bg.addColorStop(0.5, bladeCol || '#d4dee2'); bg.addColorStop(1, '#f0eadd');
-  ctx.fillStyle = bg;
+  const tip = len * 0.5, hw = Math.max(2.2, len * 0.095), root = -len * 0.11;
   ctx.beginPath();
-  ctx.moveTo(len * 0.5, 0);
-  ctx.lineTo(len * 0.28, -hw);
-  ctx.lineTo(-len * 0.12, -hw);
-  ctx.lineTo(-len * 0.12, hw);
-  ctx.lineTo(len * 0.28, hw);
-  ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = 'rgba(92,120,148,0.8)'; ctx.lineWidth = 0.9;
-  ctx.beginPath(); ctx.moveTo(-len * 0.1, 0); ctx.lineTo(len * 0.42, 0); ctx.stroke();
-  ctx.fillStyle = '#c6a55d';
-  rrect(-len * 0.12 - 2.6, -hw * 2.6, 2.8, hw * 5.2, 1); ctx.fill();
-  ctx.fillStyle = '#333a4b';
-  ctx.fillRect(-len * 0.12 - 8.6, -hw * 0.8, 6.2, hw * 1.6);
-  ctx.fillStyle = '#bf9c50';
-  ctx.fillRect(-len * 0.12 - 9.4, -hw, 1.6, hw * 2);
+  ctx.moveTo(tip, 0);
+  ctx.quadraticCurveTo(tip - 5.5, -hw * 0.92, tip - 7.5, -hw);
+  ctx.lineTo(root, -hw);
+  ctx.lineTo(root, hw);
+  ctx.lineTo(tip - 7.5, hw);
+  ctx.quadraticCurveTo(tip - 5.5, hw * 0.92, tip, 0);
+  ctx.closePath();
+  ctx.fillStyle = bodyGrad(0, -hw, 0, hw, '#f2ecdf', bladeCol || '#cfe0e4', '#5d7a89');
+  ctx.fill();
+  ink(1.15, 0.62);
+  // 剑脊高光
+  ctx.strokeStyle = 'rgba(255,253,246,0.62)'; ctx.lineWidth = 0.9;
+  ctx.beginPath(); ctx.moveTo(root + 1.6, -0.5); ctx.lineTo(tip - 7, -0.5); ctx.stroke();
+  // 护手
+  ctx.fillStyle = '#c9a75c';
+  rrect(root - 2.9, -hw * 1.75, 3.0, hw * 3.5, 1.1); ctx.fill(); ink(0.9, 0.55);
+  // 剑柄
+  ctx.fillStyle = '#2c333f';
+  rrect(root - 9.2, -hw * 0.72, 6.4, hw * 1.44, 1); ctx.fill();
+  ctx.strokeStyle = 'rgba(201,167,92,0.85)'; ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(root - 8.2, -hw * 0.55); ctx.lineTo(root - 8.2, hw * 0.55);
+  ctx.moveTo(root - 6.4, -hw * 0.55); ctx.lineTo(root - 6.4, hw * 0.55);
+  ctx.stroke();
+  // 剑首
+  ctx.fillStyle = '#c9a75c';
+  rrect(root - 10.6, -hw * 0.95, 1.8, hw * 1.9, 0.8); ctx.fill();
   if (tassel !== false){
-    const sw = Math.sin(S.time * 4 + cx) * 2.4;
-    ctx.strokeStyle = '#b03f33'; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+    const sw = Math.sin(S.time * 4 + cx) * 2.2;
+    ctx.strokeStyle = '#a83c30'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-len * 0.12 - 9.4, 0);
-    ctx.quadraticCurveTo(-len * 0.12 - 13, 3 + sw * 0.4, -len * 0.12 - 11.6, 8 + sw);
+    ctx.moveTo(root - 10.6, 0);
+    ctx.quadraticCurveTo(root - 14, 3 + sw * 0.3, root - 12.4, 7.6 + sw);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(168,60,48,0.55)'; ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(root - 13.6, 1.2);
+    ctx.quadraticCurveTo(root - 15.6, 3.4 + sw * 0.2, root - 15.0, 5.4 + sw * 0.6);
     ctx.stroke();
   }
   ctx.restore();
 }
+
 function talismanTool(x, y, w, h, ang, glowOn){
   ctx.save();
   ctx.translate(x, y); ctx.rotate(ang || 0);
-  if (glowOn !== false) drawGlow(0, 0, w * 1.9, '#d1ac5c', 0.62);
+  if (glowOn !== false) drawGlow(0, 0, w * 1.5, '#d1ac5c', 0.4);
   const g = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
-  g.addColorStop(0, '#dec48a'); g.addColorStop(1, '#c29d4f');
+  g.addColorStop(0, '#e6cd93'); g.addColorStop(0.55, '#d6b877'); g.addColorStop(1, '#b08c44');
   ctx.fillStyle = g; ctx.fillRect(-w / 2, -h / 2, w, h);
-  ctx.strokeStyle = '#94382e'; ctx.lineWidth = Math.max(0.9, w * 0.085);
-  ctx.strokeRect(-w / 2 + 1, -h / 2 + 1, w - 2, h - 2);
-  ctx.strokeStyle = '#94382e'; ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(14,20,24,0.62)'; ctx.lineWidth = 1.0;
+  ctx.strokeRect(-w / 2, -h / 2, w, h);
+  ctx.strokeStyle = '#8d2f26'; ctx.lineWidth = Math.max(0.9, w * 0.09);
+  ctx.strokeRect(-w / 2 + 1.3, -h / 2 + 1.3, w - 2.6, h - 2.6);
+  ctx.strokeStyle = '#8d2f26'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(0, -h * 0.3); ctx.lineTo(0, h * 0.34);
-  ctx.moveTo(-w * 0.24, -h * 0.12); ctx.lineTo(w * 0.24, -h * 0.12);
-  ctx.moveTo(-w * 0.2, h * 0.12); ctx.quadraticCurveTo(0, h * 0.26, w * 0.2, h * 0.08);
-  ctx.moveTo(-w * 0.16, -h * 0.28); ctx.quadraticCurveTo(0, -h * 0.38, w * 0.18, -h * 0.28);
+  ctx.moveTo(0, -h * 0.30); ctx.lineTo(0, h * 0.32);
+  ctx.moveTo(-w * 0.23, -h * 0.14); ctx.lineTo(w * 0.23, -h * 0.14);
+  ctx.moveTo(-w * 0.19, h * 0.10); ctx.quadraticCurveTo(0, h * 0.24, w * 0.19, h * 0.06);
+  ctx.moveTo(-w * 0.15, -h * 0.27); ctx.quadraticCurveTo(0, -h * 0.37, w * 0.17, -h * 0.27);
   ctx.stroke();
+  // 纸面折光
+  ctx.fillStyle = 'rgba(255,250,236,0.22)';
+  ctx.beginPath(); ctx.moveTo(-w / 2, -h / 2); ctx.lineTo(-w / 2 + w * 0.34, -h / 2); ctx.lineTo(-w / 2, h * 0.12); ctx.closePath(); ctx.fill();
   ctx.restore();
 }
+
 function flameShape(x, y, s, col){
   ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
-  drawGlow(0, -1, 10, col, 0.85);
+  drawGlow(0, -1, 9, col, 0.6);
   ctx.fillStyle = col;
   ctx.beginPath();
-  ctx.moveTo(0, -8);
-  ctx.quadraticCurveTo(4.6, -1.6, 2.8, 3);
-  ctx.quadraticCurveTo(0, 4.8, -2.8, 3);
-  ctx.quadraticCurveTo(-4.6, -1.6, 0, -8);
+  ctx.moveTo(0, -8.4);
+  ctx.quadraticCurveTo(4.4, -2.2, 2.9, 2.8);
+  ctx.quadraticCurveTo(0, 4.7, -2.9, 2.8);
+  ctx.quadraticCurveTo(-4.4, -2.2, 0, -8.4);
   ctx.fill();
-  ctx.fillStyle = 'rgba(226,203,152,0.9)';
+  ctx.strokeStyle = 'rgba(14,20,24,0.35)'; ctx.lineWidth = 0.8; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,244,214,0.92)';
   ctx.beginPath();
-  ctx.moveTo(0, -4.6);
-  ctx.quadraticCurveTo(2.2, -0.8, 1.2, 2.2);
-  ctx.quadraticCurveTo(0, 3.2, -1.2, 2.2);
-  ctx.quadraticCurveTo(-2.2, -0.8, 0, -4.6);
+  ctx.moveTo(0, -4.2);
+  ctx.quadraticCurveTo(2.0, -0.8, 1.1, 2.0);
+  ctx.quadraticCurveTo(0, 2.9, -1.1, 2.0);
+  ctx.quadraticCurveTo(-2.0, -0.8, 0, -4.2);
   ctx.fill();
   ctx.restore();
 }
+
 function glowBead(x, y, r, col, glow){
-  drawGlow(x, y, r * 2.6, glow || col, 0.8);
+  drawGlow(x, y, r * 2.2, glow || col, 0.62);
   ctx.fillStyle = col;
   ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
-  ctx.fillStyle = 'rgba(240,234,221,0.85)';
-  ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.32, r * 0.34, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,252,242,0.9)';
+  ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.34, r * 0.42, 0, TAU); ctx.fill();
 }
 
 function drawArtifact(id, k){
   const t = S.time;
   switch (id){
-    // 御剑术：一柄青锋飞剑
+    // 御剑术：一柄青锋飞剑（剑脊见光、朱砂剑穗）
     case 'blade': {
-      drawGlow(4, 0, 20, '#adc0c9', 0.45);
-      swordTool(0, 0, 38, 0, '#d4dee2', true);
-      drawGlow(15, 0, 8, '#d4dee2', 0.9);
-      ctx.strokeStyle = 'rgba(189,204,211,0.55)'; ctx.lineWidth = 1.3;
-      ctx.beginPath(); ctx.arc(13, 0, 8 + k * 4, -0.9, 0.9); ctx.stroke();
+      drawStreak(-4, 20, 5.0, '#cfe0e4', 0.20);
+      swordTool(-1, 0, 36, 0, '#cfe0e4', true);
+      drawGlow(15.5, 0, 6, '#e9f2f4', 0.30);
       break;
     }
-    // 灵符连珠：三张飘飞符箓
+    // 灵符连珠：三张飘飞符箓（扇形张开、朱砂符胆）
     case 'smg': {
-      drawGlow(9, 0, 16, '#cca44b', 0.42);
       for (let i = 0; i < 3; i++){
-        const ph = t * 5 + i * 2.1;
-        talismanTool(3 + i * 5.4 + Math.sin(ph) * 1.2, -5.4 + i * 5.2 + Math.cos(ph * 0.8) * 1.6, 7.4, 11.6, -0.3 + i * 0.32 + Math.sin(ph) * 0.14, i === 1);
+        const ph = t * 4.6 + i * 2.1;
+        const ang = -0.46 + i * 0.36 + Math.sin(ph) * 0.1;
+        const bx = 1.5 + i * 5.2 + Math.sin(ph) * 1.0;
+        const by = -6.4 + i * 5.6 + Math.cos(ph * 0.8) * 1.5;
+        talismanTool(bx, by, 6.6, 10.4, ang, i === 1);
       }
-      break;
-    }
-    // 守一灵珠：青玉灵珠 + 金环
-    case 'orbit': {
-      drawGlow(2, 0, 22, '#5fb3aa', 0.5);
-      const bg = ctx.createRadialGradient(-0.6, -1.8, 0.4, 2, 0, 7.6);
-      bg.addColorStop(0, '#f0eadd'); bg.addColorStop(0.45, '#6fbcb5'); bg.addColorStop(1, '#33635e');
-      ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(2, 0, 7.4, 0, TAU); ctx.fill();
-      ctx.strokeStyle = '#cdaf6e'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.ellipse(2, 0, 10, 3.8, -0.3 + Math.sin(t * 1.4) * 0.14, 0, TAU); ctx.stroke();
-      glowBead(12, -6, 1.8, '#90d2cb', '#67b9b1');
-      glowBead(-6, 5, 1.5, '#90d2cb', '#67b9b1');
-      break;
-    }
-    // 太阴寒潮：寒玉冰莲
-    case 'nova': {
-      drawGlow(5, 0, 22, '#adc0c9', 0.5);
-      ctx.save(); ctx.translate(5, 0); ctx.rotate(t * 0.5);
-      for (let i = 0; i < 6; i++){
-        ctx.save(); ctx.rotate(i * TAU / 6 + Math.sin(t * 1.4 + i) * 0.06);
-        const pg = ctx.createLinearGradient(0, 0, 11.5, 0);
-        pg.addColorStop(0, 'rgba(206,217,222,0.25)'); pg.addColorStop(0.6, '#b6c7cf'); pg.addColorStop(1, '#d4dee2');
-        ctx.fillStyle = pg;
-        ctx.beginPath(); ctx.moveTo(1.5, 0); ctx.quadraticCurveTo(6, -3.8, 11.8, 0); ctx.quadraticCurveTo(6, 3.8, 1.5, 0); ctx.fill();
-        ctx.restore();
-      }
-      ctx.restore();
-      glowBead(5, 0, 3.2, '#d4dee2', '#adc0c9');
-      break;
-    }
-    // 九霄神雷：紫金雷令
-    case 'bolt': {
-      drawGlow(3, 0, 20, '#7888b6', 0.5);
-      ctx.save(); ctx.translate(2, 0); ctx.rotate(-0.1);
-      ctx.fillStyle = '#323a4e';
-      rrect(-6, -10.5, 17, 21, 3.2); ctx.fill();
-      ctx.strokeStyle = '#cdaf6e'; ctx.lineWidth = 1.5; rrect(-6, -10.5, 17, 21, 3.2); ctx.stroke();
-      ctx.strokeStyle = '#919fc4'; ctx.lineWidth = 2; ctx.lineJoin = 'miter';
-      ctx.beginPath();
-      ctx.moveTo(5.8, -6.8); ctx.lineTo(1.6, -0.8); ctx.lineTo(5.2, -0.8); ctx.lineTo(2.2, 6.8);
-      ctx.stroke();
-      ctx.restore();
-      ctx.strokeStyle = 'rgba(136,151,191,' + (0.5 + 0.45 * Math.sin(t * 22)) + ')'; ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(12, -8); ctx.lineTo(15.8, -3.6 + Math.sin(t * 30) * 1.5); ctx.lineTo(12.8, -1);
-      ctx.moveTo(12, 8); ctx.lineTo(15.2, 4.4 + Math.cos(t * 26) * 1.5); ctx.lineTo(13, 1.6);
-      ctx.stroke();
-      break;
-    }
-    // 玄光宝镜：八卦金镜
-    case 'boomer': {
-      glowBead(4, 0, 0.1, '#e0c791', '#d6b56e');
-      drawGlow(4, 0, 22, '#dabb7a', 0.55);
-      ctx.save(); ctx.translate(4, 0); ctx.rotate(t * 1.3);
-      ctx.fillStyle = '#aa8a45';
-      ctx.beginPath();
-      for (let i = 0; i < 8; i++){ const a = i * TAU / 8; const px = Math.cos(a) * 10, py = Math.sin(a) * 10; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#ddc288';
-      ctx.beginPath();
-      for (let i = 0; i < 8; i++){ const a = i * TAU / 8 + 0.2; const px = Math.cos(a) * 7.8, py = Math.sin(a) * 7.8; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#1f2a2e'; ctx.beginPath(); ctx.arc(0, 0, 6.2, 0, TAU); ctx.fill();
-      drawTaiji(ctx, 5.4, '#d4dee2', '#1f2a2e');
-      ctx.restore();
-      break;
-    }
-    // 离火流星：朱砂火葫芦
-    case 'cannon': {
-      drawGlow(3, 0, 22, '#cca44b', 0.5);
-      ctx.save(); ctx.translate(1, 0); ctx.rotate(0.35 + Math.sin(t * 2) * 0.06);
-      const gg = ctx.createLinearGradient(-6, -6, 6, 6);
-      gg.addColorStop(0, '#cfa854'); gg.addColorStop(0.55, '#b58f3c'); gg.addColorStop(1, '#6f2820');
-      ctx.fillStyle = gg;
-      ctx.beginPath(); ctx.arc(0, 5.4, 5.4, 0, TAU); ctx.fill();
-      ctx.beginPath(); ctx.arc(0, -3.2, 3.7, 0, TAU); ctx.fill();
-      ctx.strokeStyle = '#d6b56e'; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.arc(0, 0.9, 4.7, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
-      ctx.fillStyle = '#65522a'; ctx.fillRect(-2.2, -8.4, 4.4, 2.6);
-      flameShape(0, -11.4 + Math.sin(t * 9) * 0.5, 0.62, '#cba248');
-      ctx.restore();
+      drawGlow(15, 0, 7, '#e2c88c', 0.34);
       break;
     }
     // 冰魄针：三枚悬空冰针 + 针匣
     case 'shotgun': {
-      drawGlow(6, 0, 18, '#adc0c9', 0.45);
-      for (const a of [-0.34, 0, 0.34]){
-        ctx.save(); ctx.translate(1, 0); ctx.rotate(a + Math.sin(t * 3 + a * 4) * 0.04);
-        drawGlow(8, 0, 7, '#c9d5db', 0.6);
-        ctx.fillStyle = '#d4dee2';
-        ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(2, -2.0); ctx.lineTo(-3, 0); ctx.lineTo(2, 2.0); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#b6c7cf';
-        ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(2, 2.0); ctx.lineTo(-3, 0); ctx.closePath(); ctx.fill();
+      for (const a of [-0.30, 0, 0.30]){
+        ctx.save(); ctx.translate(-1.5, 0); ctx.rotate(a + Math.sin(t * 3 + a * 4) * 0.035);
+        const tip = 17.4, tail = -3.4, hw = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(tip, 0); ctx.lineTo(tip - 7.2, -hw); ctx.lineTo(tail, -hw * 0.62);
+        ctx.lineTo(tail - 1.6, 0); ctx.lineTo(tail, hw * 0.62); ctx.lineTo(tip - 7.2, hw);
+        ctx.closePath();
+        ctx.fillStyle = bodyGrad(0, -hw, 0, hw, '#f2f8fa', '#c2d5dd', '#6f8f9e');
+        ctx.fill(); ink(0.95, 0.5);
+        ctx.strokeStyle = 'rgba(255,255,255,0.72)'; ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.moveTo(tail, -0.4); ctx.lineTo(tip - 5, -0.4); ctx.stroke();
         ctx.restore();
       }
-      ctx.fillStyle = '#aa8a45'; rrect(-5.4, -4.6, 7.4, 9.2, 2.4); ctx.fill();
-      ctx.fillStyle = '#ddc288'; rrect(-4.4, -3.4, 5.4, 6.8, 1.8); ctx.fill();
+      // 针匣
+      ctx.fillStyle = '#3a4450'; rrect(-8.4, -4.8, 6.4, 9.6, 1.8); ctx.fill(); ink(1.0, 0.6);
+      ctx.fillStyle = '#c9a75c'; rrect(-7.6, -3.4, 4.8, 6.8, 1.2); ctx.fill();
+      ctx.fillStyle = 'rgba(20,28,34,0.55)'; rrect(-6.6, -2.2, 2.8, 4.4, 0.8); ctx.fill();
+      drawGlow(14, 0, 6, '#cfe2e8', 0.22);
       break;
     }
-    // 三昧真火：青铜丹炉
+    // 三昧真火：青铜丹炉（三足、炉口朱砂火）
     case 'flame': {
-      drawGlow(2, 0, 22, '#cca44b', 0.55);
-      ctx.fillStyle = '#645128';
-      ctx.fillRect(-3.6, 6.4, 2.6, 4.4); ctx.fillRect(1.4, 7.4, 2.6, 4.4); ctx.fillRect(6.6, 6.2, 2.6, 4.2);
-      ctx.fillStyle = '#7a6433';
-      ctx.beginPath(); ctx.ellipse(2, 1.6, 9.6, 7.2, 0, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#a88844';
-      ctx.beginPath(); ctx.ellipse(2, -0.4, 8.6, 5.6, 0, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#d6b56e';
-      ctx.beginPath(); ctx.ellipse(2, -0.6, 8.6, 5.6, 0, Math.PI * 0.08, Math.PI * 0.92); ctx.stroke();
-      ctx.strokeStyle = '#d6b56e'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.ellipse(2, -0.6, 8.6, 5.6, 0, Math.PI * 0.08, Math.PI * 0.92); ctx.stroke();
-      ctx.fillStyle = '#161e22';
-      ctx.beginPath(); ctx.ellipse(2, -1.6, 6.6, 3.8, 0, 0, TAU); ctx.fill();
-      ctx.strokeStyle = '#cdaf6e'; ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.arc(-7, -4.2, 3, 0.3, Math.PI * 1.2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(11, -4.2, 3, Math.PI * 1.8, Math.PI * 2.7); ctx.stroke();
-      flameShape(2, -7.8 + Math.sin(t * 10) * 0.6, 0.92, '#cba248');
-      flameShape(6.6, -6.4 + Math.sin(t * 12 + 1) * 0.5, 0.6, '#ca9f42');
+      drawGlow(1, -3, 15, '#c8873f', 0.32);
+      // 三足
+      ctx.strokeStyle = '#4a3d22'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-3.4, 6.0); ctx.lineTo(-4.6, 10.6);
+      ctx.moveTo(1.6, 6.6); ctx.lineTo(1.6, 11.2);
+      ctx.moveTo(6.4, 5.8); ctx.lineTo(7.6, 10.2);
+      ctx.stroke();
+      // 炉身
+      ctx.beginPath(); ctx.ellipse(1.4, 1.4, 9.2, 6.8, 0, 0, TAU);
+      ctx.fillStyle = bodyGrad(-6, -4, 6, 8, '#b39a55', '#907840', '#4f4020');
+      ctx.fill(); ink(1.3, 0.7);
+      // 炉口
+      ctx.beginPath(); ctx.ellipse(1.4, -2.2, 8.0, 4.4, 0, 0, TAU);
+      ctx.fillStyle = bodyGrad(0, -6, 0, 2, '#d6b56c', '#9b8039', '#634f24'); ctx.fill(); ink(1.0, 0.6);
+      ctx.beginPath(); ctx.ellipse(1.4, -2.4, 6.2, 3.2, 0, 0, TAU);
+      ctx.fillStyle = '#2a1c12'; ctx.fill();
+      // 炉膛余火
+      const emberG = ctx.createRadialGradient(1.4, -2.0, 0.4, 1.4, -2.0, 5.0);
+      emberG.addColorStop(0, 'rgba(240,170,90,0.85)'); emberG.addColorStop(1, 'rgba(150,70,30,0)');
+      ctx.fillStyle = emberG; ctx.beginPath(); ctx.ellipse(1.4, -2.0, 4.8, 2.6, 0, 0, TAU); ctx.fill();
+      // 炉口泥金沿
+      ctx.strokeStyle = '#e8cd8a'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.ellipse(1.4, -2.4, 7.9, 4.2, 0, Math.PI * 1.02, Math.PI * 1.98); ctx.stroke();
+      // 双耳
+      ctx.strokeStyle = '#dcbd78'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(-7.2, -3.6, 2.8, 0.35, Math.PI * 1.15); ctx.stroke();
+      ctx.beginPath(); ctx.arc(10.0, -3.6, 2.8, Math.PI * 1.85, Math.PI * 2.65); ctx.stroke();
+      // 火
+      flameShape(1.4, -6.6 + Math.sin(t * 9) * 0.5, 1.12, '#e0903c');
+      flameShape(6.0, -5.4 + Math.sin(t * 12 + 1) * 0.45, 0.62, '#cd7a31');
+      drawGlow(1.4, -4, 9, '#e2a655', 0.42);
       break;
     }
     // 追魂剑魄：剑丸 + 双剑环绕
     case 'missile': {
-      drawGlow(4, 0, 20, '#7888b6', 0.55);
       for (let i = 0; i < 2; i++){
         const a = t * 2.6 + i * Math.PI;
-        const ox = 4 + Math.cos(a) * 11, oy = Math.sin(a) * 5.8;
-        drawGlow(ox, oy, 8, '#b6c7cf', 0.7);
-        ctx.save(); ctx.translate(ox, oy); ctx.rotate(a + Math.PI / 2);
-        ctx.fillStyle = 'rgba(212,222,226,0.95)';
-        ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(2.1, 0); ctx.lineTo(0, 4.4); ctx.lineTo(-2.1, 0); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#c6a55d'; ctx.fillRect(-2.1, 3.6, 4.2, 1.4);
+        const ox = 2.5 + Math.cos(a) * 11.5, oy = Math.sin(a) * 5.6;
+        const front = Math.sin(a) > 0 ? 1 : 0.82;
+        ctx.save(); ctx.translate(ox, oy); ctx.rotate(a + Math.PI / 2); ctx.globalAlpha = front;
+        ctx.beginPath();
+        ctx.moveTo(0, -7.4); ctx.lineTo(2.2, -0.4); ctx.lineTo(0, 4.6); ctx.lineTo(-2.2, -0.4);
+        ctx.closePath();
+        ctx.fillStyle = bodyGrad(-2, 0, 2, 0, '#f1f6f8', '#cbdae0', '#7f99a8');
+        ctx.fill(); ink(0.85, 0.5);
+        ctx.fillStyle = '#c9a75c'; ctx.fillRect(-2.4, 3.4, 4.8, 1.5); ink(0.6, 0.4);
         ctx.restore();
       }
-      const og = ctx.createRadialGradient(3, -1.6, 0.4, 4, 0, 7);
-      og.addColorStop(0, '#f0eadd'); og.addColorStop(0.4, '#7888b6'); og.addColorStop(1, '#323a50');
-      ctx.fillStyle = og; ctx.beginPath(); ctx.arc(4, 0, 6.2, 0, TAU); ctx.fill();
-      ctx.strokeStyle = 'rgba(212,222,226,0.9)'; ctx.lineWidth = 1.3;
-      ctx.beginPath(); ctx.moveTo(4, -4.4); ctx.lineTo(4, 4.4); ctx.moveTo(4, -4.4); ctx.lineTo(6.4, -2.2); ctx.stroke();
+      ctx.globalAlpha = 1;
+      // 剑丸
+      const og = ctx.createRadialGradient(1.2, -2.2, 0.5, 3, 0, 7.4);
+      og.addColorStop(0, '#f4f0e4'); og.addColorStop(0.35, '#8b9ac6'); og.addColorStop(1, '#2b3350');
+      ctx.fillStyle = og; ctx.beginPath(); ctx.arc(3, 0, 6.4, 0, TAU); ctx.fill(); ink(1.1, 0.55);
+      ctx.strokeStyle = 'rgba(240,246,250,0.85)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(2.6, -4.2); ctx.lineTo(2.6, 4.2); ctx.moveTo(2.6, -4.2); ctx.lineTo(5.4, -1.8); ctx.stroke();
       break;
     }
-    // 万剑归宗：金轮剑阵盘
-    case 'strike': {
-      drawGlow(4, 0, 22, '#d6b56e', 0.5);
-      ctx.save(); ctx.translate(4, 0); ctx.rotate(t * 0.8);
-      ctx.strokeStyle = '#cdaf6e'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, 10.5, 0, TAU); ctx.stroke();
-      ctx.strokeStyle = 'rgba(221,193,133,0.6)'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
-      ctx.beginPath(); ctx.arc(0, 0, 7.8, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
-      for (let i = 0; i < 4; i++){
-        ctx.save(); ctx.rotate(i * Math.PI / 2 + Math.PI / 4);
-        ctx.fillStyle = '#d4dee2';
-        ctx.beginPath(); ctx.moveTo(0, -16); ctx.lineTo(2.3, -7); ctx.lineTo(-2.3, -7); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#c6a55d'; ctx.fillRect(-2.2, -6.6, 4.4, 1.4);
-        ctx.fillStyle = '#cdaf6e'; ctx.fillRect(-1.0, -5.2, 2.0, 3.6);
-        ctx.restore();
-      }
-      ctx.restore();
-      glowBead(4, 0, 3.0, '#e2cb9a', '#d6b56e');
-      break;
-    }
-    // 地脉石刺：后土石印
-    case 'spike': {
-      drawGlow(3, 0, 18, '#d6b56e', 0.36);
-      ctx.save(); ctx.translate(3, 0); ctx.rotate(Math.sin(t * 1.6) * 0.1);
-      const sg = ctx.createLinearGradient(-8, -8, 8, 8);
-      sg.addColorStop(0, '#a6a297'); sg.addColorStop(0.5, '#797569'); sg.addColorStop(1, '#4c4940');
-      ctx.fillStyle = sg; rrect(-8.4, -8.4, 16.8, 16.8, 2.6); ctx.fill();
-      ctx.strokeStyle = 'rgba(206,178,115,0.8)'; ctx.lineWidth = 1.4; rrect(-5.8, -5.8, 11.6, 11.6, 1.8); ctx.stroke();
-      ctx.strokeStyle = '#dabb7a'; ctx.lineWidth = 1.7; ctx.lineCap = 'round';
+    // 离火流星：朱砂火葫芦（丹口前倾、口吐丹火）
+    case 'cannon': {
+      ctx.save(); ctx.translate(-1.0, 1.0); ctx.rotate(0.92 + Math.sin(t * 2) * 0.045);
+      // 葫芦身：上下两肚连成一体
       ctx.beginPath();
-      ctx.moveTo(-2.6, -2.8); ctx.lineTo(2.6, -2.8); ctx.moveTo(0, -2.8); ctx.lineTo(0, 2.8);
-      ctx.moveTo(-2.8, 2.6); ctx.lineTo(2.8, 2.6);
+      ctx.moveTo(-2.4, -8.2); ctx.lineTo(2.4, -8.2);
+      ctx.quadraticCurveTo(2.5, -4.6, 4.0, -2.6);
+      ctx.quadraticCurveTo(4.5, -0.2, 3.5, 1.6);
+      ctx.quadraticCurveTo(6.0, 3.2, 5.9, 5.4);
+      ctx.quadraticCurveTo(5.7, 9.7, 0, 9.9);
+      ctx.quadraticCurveTo(-5.7, 9.7, -5.9, 5.4);
+      ctx.quadraticCurveTo(-6.0, 3.2, -3.5, 1.6);
+      ctx.quadraticCurveTo(-4.5, -0.2, -4.0, -2.6);
+      ctx.quadraticCurveTo(-2.5, -4.6, -2.4, -8.2);
+      ctx.closePath();
+      ctx.fillStyle = bodyGrad(-5, -8, 4, 10, '#c9664c', '#9d3a2b', '#50160f');
+      ctx.fill(); ink(1.2, 0.62);
+      // 腰间泥金绳
+      ctx.strokeStyle = '#d8b870'; ctx.lineWidth = 1.7;
+      ctx.beginPath(); ctx.moveTo(-3.7, 1.5); ctx.quadraticCurveTo(0, 2.9, 3.7, 1.5); ctx.stroke();
+      // 肚上开光
+      ctx.fillStyle = 'rgba(255,226,196,0.40)';
+      ctx.beginPath(); ctx.ellipse(-2.5, 5.0, 1.4, 3.0, 0.22, 0, TAU); ctx.fill();
+      // 口沿（泥金）
+      ctx.fillStyle = '#c9a75c'; rrect(-2.7, -9.1, 5.4, 1.7, 0.8); ctx.fill(); ink(0.7, 0.5);
+      // 口吐丹火
+      const fl = 1 + Math.sin(t * 13) * 0.12;
+      ctx.fillStyle = 'rgba(214,124,48,0.92)';
+      ctx.beginPath();
+      ctx.moveTo(-2.2, -9.4);
+      ctx.quadraticCurveTo(-3.4, -13.6 * fl, 0, -17.4 * fl);
+      ctx.quadraticCurveTo(3.4, -13.6 * fl, 2.2, -9.4);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(255,238,200,0.88)';
+      ctx.beginPath();
+      ctx.moveTo(-1.1, -9.6);
+      ctx.quadraticCurveTo(-1.7, -12.2 * fl, 0, -14.6 * fl);
+      ctx.quadraticCurveTo(1.7, -12.2 * fl, 1.1, -9.6);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+      // 前方火星
+      ctx.fillStyle = 'rgba(232,169,94,0.9)';
+      for (let i = 0; i < 3; i++){
+        const ph = (t * 1.6 + i * 0.33) % 1;
+        ctx.beginPath(); ctx.arc(8 + ph * 9, -5.4 + Math.sin(t * 7 + i * 2) * 2.2, 1.5 * (1 - ph) + 0.4, 0, TAU); ctx.fill();
+      }
+      drawGlow(9, -3.4, 9, '#e8a95e', 0.36);
+      break;
+    }
+    // 玄光宝镜：八卦金镜（镜面开光）
+    case 'boomer': {
+      drawGlow(2, 0, 15, '#d8b877', 0.34);
+      ctx.save(); ctx.translate(2, 0); ctx.rotate(t * 1.1);
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++){ const a = i * TAU / 8; const px = Math.cos(a) * 10.4, py = Math.sin(a) * 10.4; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+      ctx.closePath();
+      ctx.fillStyle = bodyGrad(-8, -8, 8, 8, '#c9a75c', '#9d7c3a', '#5d4820'); ctx.fill(); ink(1.2, 0.65);
+      ctx.beginPath(); ctx.arc(0, 0, 7.6, 0, TAU);
+      ctx.fillStyle = bodyGrad(0, -7, 0, 7, '#e8d7a8', '#cbb27a', '#8d7440'); ctx.fill(); ink(0.9, 0.5);
+      ctx.beginPath(); ctx.arc(0, 0, 6.0, 0, TAU);
+      ctx.fillStyle = '#182227'; ctx.fill();
+      drawTaiji(ctx, 5.2, '#eae3d2', '#182227');
+      // 镜面斜光
+      ctx.save(); ctx.beginPath(); ctx.arc(0, 0, 6.0, 0, TAU); ctx.clip();
+      const sg2 = ctx.createLinearGradient(-6, -6, 4, 4);
+      sg2.addColorStop(0, 'rgba(255,255,255,0.42)'); sg2.addColorStop(0.6, 'rgba(255,255,255,0.05)'); sg2.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sg2; ctx.fillRect(-6, -6, 12, 12); ctx.restore();
+      ctx.restore();
+      break;
+    }
+    // 地脉石刺：后土石印（青石印身 + 朱砂印面 + 泥金印钮）
+    case 'spike': {
+      drawGlow(1, 1, 12, '#9c9480', 0.22);
+      ctx.save(); ctx.translate(1, 1); ctx.rotate(Math.sin(t * 1.6) * 0.07);
+      // 印钮
+      ctx.strokeStyle = '#c9a75c'; ctx.lineWidth = 1.9; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-1.4, -7.6); ctx.quadraticCurveTo(0, -11.4, 1.6, -7.6); ctx.stroke();
+      // 印身
+      ctx.beginPath(); rrect(-7.4, -7.4, 15.0, 15.0, 2.2);
+      ctx.fillStyle = bodyGrad(-7, -7, 7, 8, '#7c7565', '#5c5648', '#2b2822');
+      ctx.fill(); ink(1.35, 0.75);
+      // 印面凹槽
+      ctx.beginPath(); rrect(-5.0, -5.0, 10.2, 10.2, 1.4);
+      ctx.fillStyle = 'rgba(24,22,18,0.75)'; ctx.fill();
+      // 朱砂印纹
+      ctx.beginPath(); rrect(-4.2, -4.2, 8.6, 8.6, 1.0);
+      ctx.fillStyle = 'rgba(146,52,42,0.88)'; ctx.fill();
+      // 石面斜高光
+      ctx.fillStyle = 'rgba(212,204,184,0.30)';
+      ctx.beginPath(); ctx.moveTo(-7.4, -7.4); ctx.lineTo(-2.0, -7.4); ctx.lineTo(-7.4, -2.0); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,206,182,0.55)'; ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(0.1, -3.0); ctx.lineTo(0.1, 3.2);
+      ctx.moveTo(-3.0, -0.1); ctx.lineTo(3.4, -0.1);
+      ctx.moveTo(-2.2, 2.0); ctx.lineTo(0.1, 3.2); ctx.lineTo(2.4, 2.0);
       ctx.stroke();
       ctx.restore();
+      // 环绕碎石
       for (let i = 0; i < 2; i++){
         const a = t * 1.4 + i * 2.6;
-        ctx.fillStyle = '#868275';
-        ctx.beginPath(); ctx.arc(3 + Math.cos(a) * 12.4, Math.sin(a) * 7.4, 2.2, 0, TAU); ctx.fill();
+        const px = 1 + Math.cos(a) * 11.8, py = 1 + Math.sin(a) * 7.0;
+        ctx.fillStyle = '#7d7666';
+        ctx.beginPath(); ctx.arc(px, py, 1.7, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(14,20,24,0.5)'; ctx.lineWidth = 0.7; ctx.stroke();
       }
       break;
     }
-    // 太乙神光：日轮
+    // 太乙神光：日轮（内红外金）
     case 'beam': {
-      drawGlow(3, 0, 24, '#dabb7a', 0.6);
-      ctx.save(); ctx.translate(3, 0); ctx.rotate(t * 0.6);
-      ctx.fillStyle = 'rgba(216,184,116,0.92)';
+      ctx.save(); ctx.translate(1, 0); ctx.rotate(t * 0.6);
       for (let i = 0; i < 12; i++){
         const long = i % 2 === 0;
         ctx.save(); ctx.rotate(i * TAU / 12);
-        ctx.beginPath(); ctx.moveTo(6.4, -1.8); ctx.lineTo(long ? 13.8 : 10.6, 0); ctx.lineTo(6.4, 1.8); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(6.2, -1.9); ctx.lineTo(long ? 13.6 : 10.2, 0); ctx.lineTo(6.2, 1.9); ctx.closePath();
+        ctx.fillStyle = long ? 'rgba(226,196,132,0.95)' : 'rgba(198,158,88,0.85)';
+        ctx.fill();
+        if (long){ ctx.strokeStyle = 'rgba(120,86,34,0.45)'; ctx.lineWidth = 0.7; ctx.stroke(); }
         ctx.restore();
       }
-      ctx.fillStyle = '#e2cb9a'; ctx.beginPath(); ctx.arc(0, 0, 5.4, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#d1ac5c'; ctx.beginPath(); ctx.arc(0, 0, 3.3, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 6.4, 0, TAU);
+      ctx.fillStyle = bodyGrad(0, -6, 0, 6, '#e8cfa0', '#cf9a5c', '#9c5a33'); ctx.fill(); ink(0.9, 0.45);
+      ctx.beginPath(); ctx.arc(0, 0, 4.3, 0, TAU); ctx.fillStyle = '#f5efdf'; ctx.fill();
+      ctx.strokeStyle = 'rgba(180,120,56,0.6)'; ctx.lineWidth = 0.8; ctx.stroke();
       ctx.restore();
-      glowBead(3, 0, 1.8, '#f0eadd', '#dfc68e');
+      drawGlow(1, 0, 15, '#f0d79c', 0.34);
       break;
     }
     // 青木长生：玉净瓶 + 柳枝
     case 'drain': {
-      drawGlow(2, 0, 19, '#5fb3aa', 0.5);
-      ctx.save(); ctx.translate(1, 0); ctx.rotate(0.28);
-      const sw = Math.sin(t * 3) * 1.6;
-      ctx.strokeStyle = '#b0914f'; ctx.lineWidth = 1.7; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(1, -5.6); ctx.quadraticCurveTo(7, -12, 11 + sw, -14.2); ctx.quadraticCurveTo(14 + sw, -13, 13 + sw, -8); ctx.stroke();
-      ctx.fillStyle = '#c2a360';
-      for (const lf of [[5.4, -10.6, 0.7], [8.6, -13.4, 1.0], [11.4 + sw, -12.6, 1.4], [12.6 + sw, -9.6, 1.9]]){
+      ctx.save(); ctx.translate(0.5, 0.5); ctx.rotate(0.26);
+      const sw = Math.sin(t * 3) * 1.5;
+      ctx.strokeStyle = '#8e7440'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0.6, -5.6); ctx.quadraticCurveTo(6.4, -12.2, 11.2 + sw, -14.0);
+      ctx.quadraticCurveTo(14.4 + sw, -12.8, 12.6 + sw, -7.6); ctx.stroke();
+      ctx.fillStyle = '#6fa07a';
+      for (const lf of [[5.0, -10.4, 0.7], [8.2, -13.0, 1.0], [11.0 + sw, -12.2, 1.5], [12.4 + sw, -9.4, 1.9]]){
         ctx.save(); ctx.translate(lf[0], lf[1]); ctx.rotate(lf[2]);
-        ctx.beginPath(); ctx.ellipse(0, 0, 3.6, 1.4, 0, 0, TAU); ctx.fill(); ctx.restore();
+        ctx.beginPath(); ctx.ellipse(0, 0, 3.4, 1.35, 0, 0, TAU);
+        ctx.fill(); ctx.strokeStyle = 'rgba(20,44,32,0.35)'; ctx.lineWidth = 0.6; ctx.stroke();
+        ctx.restore();
       }
-      const vg = ctx.createLinearGradient(-5, -4, 5, 6);
-      vg.addColorStop(0, '#96d4ce'); vg.addColorStop(0.55, '#7fbbb5'); vg.addColorStop(1, '#4f8782');
-      ctx.fillStyle = vg;
       ctx.beginPath();
-      ctx.moveTo(-2.4, -4.6); ctx.lineTo(2.4, -4.6);
-      ctx.quadraticCurveTo(2.2, -0.4, 5.0, 2.2); ctx.quadraticCurveTo(5.6, 7.4, 0, 7.6);
-      ctx.quadraticCurveTo(-5.6, 7.4, -5.0, 2.2); ctx.quadraticCurveTo(-2.2, -0.4, -2.4, -4.6);
-      ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#cdaf6e'; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.ellipse(0, -4.6, 2.8, 1.1, 0, 0, TAU); ctx.stroke();
-      glowBead(9.4, -3.8 + Math.sin(t * 3) * 1.2, 1.8, '#88cfc8', '#67b9b1');
+      ctx.moveTo(-2.6, -4.8); ctx.lineTo(2.6, -4.8);
+      ctx.quadraticCurveTo(2.3, -0.6, 5.2, 2.4); ctx.quadraticCurveTo(5.9, 7.6, 0, 7.8);
+      ctx.quadraticCurveTo(-5.9, 7.6, -5.2, 2.4); ctx.quadraticCurveTo(-2.3, -0.6, -2.6, -4.8);
+      ctx.closePath();
+      ctx.fillStyle = bodyGrad(-5, -4, 5, 8, '#b6e4dd', '#79bdb4', '#31625d');
+      ctx.fill(); ink(1.2, 0.62);
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.beginPath(); ctx.ellipse(-1.8, 1.6, 1.3, 3.2, 0.3, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, -4.8, 2.9, 1.2, 0, 0, TAU);
+      ctx.fillStyle = '#d8b870'; ctx.fill();
+      ctx.strokeStyle = 'rgba(60,44,16,0.5)'; ctx.lineWidth = 0.7; ctx.stroke();
+      ctx.fillStyle = '#1c2a2a';
+      ctx.beginPath(); ctx.ellipse(0, -4.9, 1.7, 0.7, 0, 0, TAU); ctx.fill();
       ctx.restore();
+      glowBead(8.6, -2.6 + Math.sin(t * 3) * 1.2, 1.7, '#93d6ce', '#5fb3aa');
       break;
     }
-    // 天罡符阵：金轮符盘
+    // 天罡符阵：墨底朱砂符盘（与金镜区分：暗盘、符纹、垂符）
     case 'rune': {
-      drawGlow(3, 0, 21, '#d3b065', 0.5);
-      ctx.save(); ctx.translate(3, 0); ctx.rotate(t * 0.9);
-      ctx.strokeStyle = '#cdaf6e'; ctx.lineWidth = 1.9;
+      ctx.save(); ctx.translate(1, 0); ctx.rotate(t * 0.85);
       ctx.beginPath();
-      for (let i = 0; i < 8; i++){ const a = i * TAU / 8 + Math.PI / 8; const px = Math.cos(a) * 10.8, py = Math.sin(a) * 10.8; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+      for (let i = 0; i < 8; i++){ const a = i * TAU / 8 + Math.PI / 8; const px = Math.cos(a) * 11.0, py = Math.sin(a) * 11.0; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+      ctx.closePath();
+      ctx.fillStyle = bodyGrad(-9, -9, 9, 9, '#4b545d', '#333b43', '#181e23');
+      ctx.fill(); ink(1.35, 0.82);
+      // 泥金细边
+      ctx.strokeStyle = 'rgba(216,184,112,0.9)'; ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++){ const a = i * TAU / 8 + Math.PI / 8; const px = Math.cos(a) * 9.5, py = Math.sin(a) * 9.5; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
       ctx.closePath(); ctx.stroke();
-      ctx.strokeStyle = 'rgba(176,63,51,0.85)'; ctx.lineWidth = 1.3;
-      ctx.beginPath(); ctx.arc(0, 0, 7.4, 0, TAU); ctx.stroke();
-      ctx.fillStyle = '#ddc288';
-      for (let i = 0; i < 6; i++){
-        const a = i * TAU / 6;
-        ctx.save(); ctx.translate(Math.cos(a) * 7.4, Math.sin(a) * 7.4); ctx.rotate(a + Math.PI / 2);
-        ctx.fillRect(-1.3, -2.3, 2.6, 4.6); ctx.restore();
+      // 八条泥金辐条
+      ctx.strokeStyle = 'rgba(216,184,112,0.5)'; ctx.lineWidth = 0.9;
+      for (let i = 0; i < 8; i++){
+        const a = i * TAU / 8;
+        ctx.beginPath(); ctx.moveTo(Math.cos(a) * 5.4, Math.sin(a) * 5.4); ctx.lineTo(Math.cos(a) * 8.6, Math.sin(a) * 8.6); ctx.stroke();
       }
+      // 朱砂符圈
+      ctx.strokeStyle = 'rgba(186,62,48,0.95)'; ctx.lineWidth = 1.7;
+      ctx.beginPath(); ctx.arc(0, 0, 5.4, 0, TAU); ctx.stroke();
       ctx.restore();
-      talismanTool(3, 0, 6.4, 9.6, Math.sin(t * 1.4) * 0.12, false);
-      glowBead(3, 0, 1.8, '#e0c791', '#d3b065');
+      // 中心朱砂方胜 + 泥金珠（小尺寸下比整张符纸更清楚）
+      ctx.save(); ctx.translate(1, 0); ctx.rotate(Math.PI / 4 + Math.sin(t * 0.8) * 0.05);
+      ctx.fillStyle = 'rgba(178,56,44,0.95)';
+      ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
+      ctx.strokeStyle = 'rgba(255,214,190,0.75)'; ctx.lineWidth = 0.9;
+      ctx.strokeRect(-2.4, -2.4, 4.8, 4.8);
+      ctx.restore();
+      glowBead(1, 0, 1.5, '#f0dcac', '#d3b065');
       break;
     }
-    // 万毒瘴：青瘴毒瓶
+    // 万毒瘴：青瘴毒瓶（泥金塞 + 苔绿雾）
     case 'miasma': {
-      drawGlow(3, 0, 19, '#c09f56', 0.45);
-      ctx.save(); ctx.translate(2, 0);
       for (let i = 0; i < 3; i++){
-        const ph = (t * 0.7 + i * 0.33) % 1;
-        ctx.fillStyle = 'rgba(204,171,102,' + (0.45 * (1 - ph)) + ')';
-        ctx.beginPath(); ctx.arc(-2 + Math.sin(t * 3 + i * 2) * 3, -8 - ph * 10, 2.4 + ph * 3.6, 0, TAU); ctx.fill();
+        const ph = (t * 0.65 + i * 0.33) % 1;
+        ctx.fillStyle = 'rgba(150,176,110,' + (0.34 * (1 - ph)) + ')';
+        ctx.beginPath(); ctx.arc(-2 + Math.sin(t * 3 + i * 2) * 3.4, -9 - ph * 10, 2.3 + ph * 4.0, 0, TAU); ctx.fill();
       }
-      const pg2 = ctx.createLinearGradient(-6, -4, 6, 6);
-      pg2.addColorStop(0, '#73b8b1'); pg2.addColorStop(0.5, '#4b7f7a'); pg2.addColorStop(1, '#1e282d');
-      ctx.fillStyle = pg2;
+      ctx.save(); ctx.translate(1, 0);
       ctx.beginPath();
-      ctx.moveTo(-3.2, -3.4); ctx.lineTo(3.2, -3.4);
-      ctx.quadraticCurveTo(3.0, 0.4, 6.0, 3.0); ctx.quadraticCurveTo(6.6, 8.6, 0, 8.8);
-      ctx.quadraticCurveTo(-6.6, 8.6, -6.0, 3.0); ctx.quadraticCurveTo(-3.0, 0.4, -3.2, -3.4);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#746136'; ctx.fillRect(-2.4, -6.2, 4.8, 2.8);
-      glowBead(-1.8, 3.8 + Math.sin(t * 4) * 1.2, 1.3, 'rgba(223,197,141,0.92)', '#c09f56');
-      glowBead(1.6, 5.6 + Math.sin(t * 4 + 2) * 1.0, 1.0, 'rgba(223,197,141,0.9)', '#c09f56');
+      ctx.moveTo(-3.4, -3.6); ctx.lineTo(3.4, -3.6);
+      ctx.quadraticCurveTo(3.1, 0.4, 6.2, 3.2); ctx.quadraticCurveTo(6.9, 8.8, 0, 9.0);
+      ctx.quadraticCurveTo(-6.9, 8.8, -6.2, 3.2); ctx.quadraticCurveTo(-3.1, 0.4, -3.4, -3.6);
+      ctx.closePath();
+      ctx.fillStyle = bodyGrad(-6, -3, 6, 9, '#9dc38c', '#5c8a63', '#1e2b24');
+      ctx.fill(); ink(1.25, 0.65);
+      ctx.fillStyle = 'rgba(255,255,255,0.34)';
+      ctx.beginPath(); ctx.ellipse(-2.2, 2.4, 1.4, 3.4, 0.25, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#7a6433'; rrect(-2.6, -6.6, 5.2, 3.0, 1); ctx.fill(); ink(0.85, 0.55);
+      ctx.strokeStyle = '#c9a75c'; ctx.lineWidth = 1.0;
+      ctx.beginPath(); ctx.moveTo(-2.6, -5.2); ctx.lineTo(2.6, -5.2); ctx.stroke();
       ctx.restore();
+      glowBead(-1.2, 4.6 + Math.sin(t * 4) * 1.1, 1.3, '#b7cf7a', '#8fae52');
+      glowBead(2.2, 6.2 + Math.sin(t * 4 + 2) * 0.9, 1.0, '#a8c46e', '#8fae52');
+      break;
+    }
+    // 太阴寒潮：寒玉冰莲
+    case 'nova': {
+      drawGlow(2, 0, 14, '#adc0c9', 0.34);
+      ctx.save(); ctx.translate(2, 0); ctx.rotate(t * 0.45);
+      for (let i = 0; i < 6; i++){
+        ctx.save(); ctx.rotate(i * TAU / 6 + Math.sin(t * 1.4 + i) * 0.05);
+        const pg = ctx.createLinearGradient(0, 0, 12, 0);
+        pg.addColorStop(0, 'rgba(196,214,222,0.55)'); pg.addColorStop(0.55, '#c2d6de'); pg.addColorStop(1, '#f2f8fa');
+        ctx.beginPath(); ctx.moveTo(1.4, 0); ctx.quadraticCurveTo(6, -4.2, 12.2, 0); ctx.quadraticCurveTo(6, 4.2, 1.4, 0);
+        ctx.fillStyle = pg; ctx.fill();
+        ctx.strokeStyle = 'rgba(24,52,64,0.42)'; ctx.lineWidth = 0.85; ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(2, 0, 3.3, 0, TAU);
+      ctx.fillStyle = bodyGrad(0, -3, 0, 3, '#ffffff', '#dceaf0', '#93b0bd'); ctx.fill();
+      ctx.strokeStyle = 'rgba(24,52,64,0.35)'; ctx.lineWidth = 0.7; ctx.stroke();
+      break;
+    }
+    // 守一灵珠：青玉灵珠 + 泥金环
+    case 'orbit': {
+      drawGlow(2, 0, 14, '#5fb3aa', 0.32);
+      ctx.strokeStyle = 'rgba(216,184,112,0.9)'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.ellipse(2, 0, 10.4, 4.0, -0.32 + Math.sin(t * 1.4) * 0.12, 0, TAU); ctx.stroke();
+      const bg = ctx.createRadialGradient(-1.2, -2.4, 0.4, 2, 0, 7.6);
+      bg.addColorStop(0, '#f6fbf8'); bg.addColorStop(0.4, '#79c4bc'); bg.addColorStop(1, '#25514d');
+      ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(2, 0, 7.0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(16,40,38,0.5)'; ctx.lineWidth = 1.0; ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      ctx.beginPath(); ctx.ellipse(-0.6, -2.6, 1.5, 1.0, -0.5, 0, TAU); ctx.fill();
+      glowBead(11.4, -5.4, 1.6, '#a6e0da', '#67b9b1');
+      glowBead(-5.6, 4.6, 1.3, '#a6e0da', '#67b9b1');
+      break;
+    }
+    // 九霄神雷：紫金雷令（墨牌泥金边，雷纹放电）
+    case 'bolt': {
+      ctx.save(); ctx.translate(1, 0); ctx.rotate(-0.1);
+      ctx.fillStyle = bodyGrad(-6, -10, 6, 10, '#3c4356', '#2a3040', '#171b26');
+      rrect(-6, -10.5, 16, 21, 3.2); ctx.fill(); ink(1.3, 0.75);
+      ctx.strokeStyle = 'rgba(216,184,112,0.9)'; ctx.lineWidth = 1.3;
+      rrect(-4.6, -9.1, 13.2, 18.2, 2.4); ctx.stroke();
+      ctx.strokeStyle = '#b9c6ee'; ctx.lineWidth = 2.1; ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(5.4, -6.6); ctx.lineTo(1.2, -0.8); ctx.lineTo(4.6, -0.8); ctx.lineTo(1.6, 6.4);
+      ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(158,176,232,' + (0.35 + 0.5 * Math.abs(Math.sin(t * 14))) + ')';
+      ctx.lineWidth = 1.2; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(11.5, -7.4); ctx.lineTo(15.2, -3.4 + Math.sin(t * 30) * 1.4); ctx.lineTo(12.6, -1.2);
+      ctx.moveTo(11.5, 7.4); ctx.lineTo(14.6, 4.2 + Math.cos(t * 26) * 1.4); ctx.lineTo(12.8, 1.8);
+      ctx.stroke();
+      drawGlow(2, 0, 13, '#8391c6', 0.3);
+      break;
+    }
+    // 万剑归宗：金轮剑阵盘
+    case 'strike': {
+      ctx.save(); ctx.translate(1, 0); ctx.rotate(t * 0.75);
+      ctx.strokeStyle = 'rgba(216,184,112,0.92)'; ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.arc(0, 0, 10.2, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = 'rgba(216,184,112,0.45)'; ctx.lineWidth = 0.9;
+      ctx.beginPath(); ctx.arc(0, 0, 12.4, 0, TAU); ctx.stroke();
+      for (let i = 0; i < 4; i++){
+        ctx.save(); ctx.rotate(i * Math.PI / 2 + Math.PI / 4);
+        ctx.beginPath();
+        ctx.moveTo(0, -15.6); ctx.lineTo(2.4, -7.6); ctx.lineTo(0, -5.2); ctx.lineTo(-2.4, -7.6);
+        ctx.closePath();
+        ctx.fillStyle = bodyGrad(-2, -15, 2, -5, '#f4f7f6', '#d3dfe2', '#8ea6b2'); ctx.fill();
+        ctx.strokeStyle = 'rgba(18,32,38,0.5)'; ctx.lineWidth = 0.85; ctx.stroke();
+        ctx.fillStyle = '#c9a75c'; ctx.fillRect(-2.3, -7.0, 4.6, 1.5);
+        ctx.restore();
+      }
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(1, 0, 3.0, 0, TAU);
+      ctx.fillStyle = bodyGrad(0, -3, 0, 3, '#f4e6c2', '#dcb878', '#a07c34'); ctx.fill();
+      ctx.strokeStyle = 'rgba(90,58,16,0.5)'; ctx.lineWidth = 0.8; ctx.stroke();
+      drawGlow(1, 0, 14, '#d8b877', 0.28);
       break;
     }
     default: {
-      swordTool(0, 0, 36, 0, '#d4dee2', true);
+      swordTool(0, 0, 34, 0, '#cfe0e4', true);
     }
   }
 }
