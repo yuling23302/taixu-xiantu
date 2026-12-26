@@ -11,7 +11,7 @@
 <title>太虚仙途</title>
 <style>
   /* ============================================================
-     太虚仙途 · UI Framework v6 「墨夜宣纸」
+     太虚仙途 · Balance Framework v7 「口径统一 / 叠层收敛」
      01 tokens | 02 base | 03 icons | 04 type | 05 buttons | 06 overlay
      07 HUD | 08 cards | 09 pick+menu | 10 wave | 11 codex/LB | 12 pause/end/trib
      13 responsive | 14 touch | 15 a11y
@@ -213,11 +213,13 @@
     opacity:0;transform-origin:right center;pointer-events:none;transition:opacity .35s}
   .combo.on{opacity:1}
   .combo b{display:inline-block;font-size:26px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums;
-    background:linear-gradient(180deg,#e4ce9e,#d6b56e 55%,#ca9f42);-webkit-background-clip:text;background-clip:text;color:transparent;
+    background-image:linear-gradient(180deg,#e4ce9e,#d6b56e 55%,#ca9f42);
+    -webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;
     filter:drop-shadow(0 2px 6px rgba(5,9,11,.85))}
   .combo span{display:block;font-size:9px;letter-spacing:1px;padding-right:2px;color:var(--gold-txt);margin-top:2px}
-  .combo.t2 b{background:linear-gradient(180deg,#e1c995,#cfa854 55%,#bb3829)}
-  .combo.t3 b{background:linear-gradient(180deg,#e18277,#d24232 55%,#a1392d);filter:drop-shadow(0 2px 6px rgba(5,9,11,.85))}
+  /* v7: 用 background-image 而非简写，避免覆盖 background-clip:text 导致两位数变渐变条块 */
+  .combo.t2 b{background-image:linear-gradient(180deg,#e1c995,#cfa854 55%,#bb3829);-webkit-background-clip:text;background-clip:text}
+  .combo.t3 b{background-image:linear-gradient(180deg,#e18277,#d24232 55%,#a1392d);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 2px 6px rgba(5,9,11,.85))}
   .combo.pop b{animation:comboPop .18s ease-out}
   @keyframes comboPop{0%{transform:scale(1.42)}100%{transform:scale(1)}}
 
@@ -1318,8 +1320,16 @@ const WEAPONS = {
           next[k] = Math.max(0.08, +(a[k] * 0.96).toFixed(3));
         } else if (k === 'count' || k === 'pellets' || k === 'pierce'){
           next[k] = a[k] + (L.length % 2 === 0 ? 1 : 0);
-        } else if (k === 'radius' || k === 'range' || k === 'blast' || k === 'reach'){
+        } else if (k === 'radius' || k === 'range' || k === 'blast' || k === 'reach' || k === 'width'){
           next[k] = Math.round(a[k] * 1.06);
+        } else if (k === 'targets' || k === 'chains'){
+          next[k] = a[k] + (L.length % 2 === 0 ? 1 : 0);
+        } else if (k === 'tick' || k === 'delay'){
+          next[k] = Math.max(0.08, +(a[k] * 0.97).toFixed(3));
+        } else if (k === 'speed' || k === 'life' || k === 'turn' || k === 'back' || k === 'rot' || k === 'duration' || k === 'arc'){
+          next[k] = +(a[k] * 1.04).toFixed(3);
+        } else if (k === 'heal'){
+          next[k] = +(a[k] + 0.02).toFixed(3);
         }
       }
       L.push(next);
@@ -1360,7 +1370,7 @@ const DAOGUO = {
   spirit: { name:'灵蕴道果', icon:'✨', max:6, desc:'永世：灵气获取 +8%/层' },
   wealth: { name:'聚宝道果', icon:'💎', max:5, desc:'永世：初始灵石 +10/层' },
   swift:  { name:'御风道果', icon:'🌀', max:5, desc:'永世：移动速度 +4%/层' },
-  fate:   { name:'天机道果', icon:'📿', max:5, desc:'永世：神通冷却 −3%/层' }
+  fate:   { name:'天机道果', icon:'📿', max:5, desc:'永世：神通施速 +3%/层' }
 };
 function clampInt(v, a, b){ v = v | 0; return v < a ? a : (v > b ? b : v); }
 function loadMeta(){
@@ -1392,7 +1402,7 @@ function lowestWeaponSlot(){ let bi = -1, bl = 99; S.slots.forEach((sl, i) => { 
 
 const PASSIVES = {
   power:  { name:'太乙剑意', icon:'🗡️', max:5, desc:'全部伤害 +15%，并无视 8% 妖魔护体' },
-  haste:  { name:'清心咒', icon:'📖', max:5, desc:'神通冷却 -10%' },
+  haste:  { name:'清心咒', icon:'📖', max:5, desc:'神通施速 +10%' },
   boots:  { name:'踏云靴', icon:'👢', max:5, desc:'移动速度 +8%' },
   vigor:  { name:'青木心经', icon:'💗', max:5, desc:'气血上限 +22 并立即回复' },
   magnet: { name:'聚灵阵', icon:'🧿', max:5, desc:'灵气拾取范围 +35%' },
@@ -1419,7 +1429,7 @@ const PASSIVES = {
 // 满级后的成长：五类各 10 层封顶，并带代价（不再是无限叠数值）
 const OVERDRIVE = {
   dmg:  { name:'剑意通神', icon:'💥', max:10, desc:'全部伤害 +12%；代价：每层气血上限 −2%' },
-  cd:   { name:'意随心动', icon:'⏳', max:10, desc:'神通冷却 −7%；代价：每层伤害 −3%' },
+  cd:   { name:'意随心动', icon:'⏳', max:10, desc:'神通施速 +7%；代价：每层伤害 −1.5%' },
   hp:   { name:'金刚不坏', icon:'🗿', max:10, desc:'气血上限 +25 并回复 25；代价：每层移速 −4%' },
   crit: { name:'洞虚神目', icon:'🎯', max:10, desc:'暴击率 +8%（总上限 85%）' },
   spd:  { name:'缩地成寸', icon:'🌪', max:10, desc:'移动速度 +5%' }
@@ -1569,22 +1579,29 @@ function dmgMul(){
   // 血怒咒印：按已损失生命比例加伤（残血收益最高，鼓励贴身）
   const missing = 1 - clamp(S.player.hp / Math.max(1, S.player.maxHp), 0, 1);
   const furyMul = 1 + Math.floor(missing * 10) * 0.03 * passive('fury');
-  const odCost = Math.max(0.55, 1 - 0.03*over('cd'));          // 意随心动代价：每层伤害 −3%
-  const relicMul = 1 + 0.25*relic('dmg');                       // 妖王遗宝 · 斩王印
+  const odCost = Math.max(0.55, 1 - 0.015*over('cd'));          // 意随心动代价：每层伤害 −3%
+  const relicMul = 1 + 0.18*relic('dmg');                       // 妖王遗宝 · 斩王印
   return (1 + 0.15*passive('power')) * (1 + 0.12*over('dmg')) * odCost * relicMul * (1 + 0.06*daoguo('blade')) *
          furyMul * RULESET.tuning.dmgMul * WEAPON_POWER;
 }
-function goldMul(){ return (1 + 0.20*passive('greed')) * (1 + 0.25*relic('gold')); }
+function goldMul(){ return (1 + 0.20*passive('greed')) * (1 + 0.18*relic('gold')); }
 function xpMul(){ return (1 + 0.10*passive('siphon')) * (1 + 0.08*daoguo('spirit')); }
-function cdMul(){ return Math.pow(0.9, passive('haste')) * Math.pow(0.93, over('cd')) * Math.max(0.55, 1 - 0.10*relic('cd')) * Math.max(0.5, 1 - 0.03*daoguo('fate')); }
-// 扳机改装：对所有武器生效（枪械、喷射器、导弹、炮击、震爆弹、无人机都算）
-function cdMulFor(id){
-  return Math.max(0.22, cdMul() * Math.pow(0.90, passive('trigger')));
+// v7 M3：冷却改为「施速加法」口径，消除多重乘区指数塌缩撞 0.22 地板
+// effectiveCd = baseCd / (1 + hasteSum)，各来源边际收益递减但始终有效
+function hasteSum(){
+  return 0.10*passive('haste') + 0.11*passive('trigger') + 0.07*over('cd') + 0.10*relic('cd') + 0.03*daoguo('fate');
 }
-function moveSpeed(){ return RULESET.player.speed * (1 + 0.08*passive('boots') + 0.05*over('spd') + 0.08*relic('spd')) * (1 + 0.04*daoguo('swift')) * Math.max(0.60, 1 - 0.04*over('hp') + 0.02*daoguo('body')) * RULESET.tuning.spdMul; }
+function cdMulFor(id){
+  return Math.max(0.22, 1 / (1 + hasteSum()));
+}
+function moveSpeed(){ return RULESET.player.speed * (1 + 0.08*passive('boots') + 0.05*over('spd') + 0.05*relic('spd')) * (1 + 0.04*daoguo('swift')) * Math.max(0.60, 1 - 0.04*over('hp') + 0.02*daoguo('body')) * RULESET.tuning.spdMul; }
 function pickupRange(){ return RULESET.player.pickup * (1 + 0.35*passive('magnet')); }
 function rangeMul(){ return 1 + 0.20*passive('scope'); }
-function critChance(){ return Math.min(0.85, 0.10*passive('crit') + 0.08*over('crit') + 0.06*relic('crit')); }
+// v7 M2：暴击软上限，raw 每一点都保留边际收益（原硬截 0.85 使 od crit 后半与遗宝 crit 全废）
+function critChance(){
+  const raw = 0.10*passive('crit') + 0.08*over('crit') + 0.06*relic('crit');
+  return 0.85 * (1 - Math.pow(0.5, raw / 0.5));
+}
 // 每把武器的有效交战距离：只有这个半径内出现敌人才开火
 // 每把武器的「够得着」基础射程：至少覆盖小半个屏幕，避免敌人站着却不开火
 const REACH_MIN = { blade:440, smg:440, shotgun:410, flame:250, bolt:330, missile:520, cannon:470, boomer:0, nova:0,
@@ -2686,12 +2703,15 @@ function spawnEnemy(typeId, opts){
   const T = ENEMY_TYPES[typeId];
   const pt = opts.at || spawnPoint();
   const elite = !!opts.elite;
-  const hp = T.hp * enemyHpScale() * RULESET.tuning.hpMul * (elite ? 3.4 : 1);
+  const hpScale = opts.hpScale !== undefined ? opts.hpScale : enemyHpScale() * RULESET.tuning.hpMul;
+  const dmgScale = opts.dmgScale !== undefined ? opts.dmgScale : enemyDmgScale();
+  const baseSpeed = T.speed * (1 + 0.02*(S.wave-1)) * (opts.elite ? 0.92 : 1);
+  const hp = T.hp * hpScale * (elite ? 3.4 : 1);
   const e = {
     type: typeId, x: pt.x, y: pt.y,
-    hp: hp, maxHp: hp,
-    speed: T.speed * (1 + 0.02*(S.wave-1)) * (opts.elite ? 0.92 : 1),
-    dmg: T.dmg * enemyDmgScale() * (elite ? 1.35 : 1),
+    hp: hp, maxHp: hp, baseSpeed: baseSpeed,
+    speed: baseSpeed,
+    dmg: T.dmg * dmgScale * (elite ? 1.35 : 1),
     speedMul: elite ? 0.92 : 1,
     r: T.r * (elite ? 1.28 : 1), xp: T.xp * (elite ? 5 : 1), color: T.color, shape: T.shape,
     elite,
@@ -2733,7 +2753,7 @@ function spawnBoss(type){
   const b = spawnEnemy(type, { at: pt });
   // BOSS 血量只跟随一半的怪物血量系数，避免高血量设置下 BOSS 变成不可逾越的墙
   const bossMul = 0.5 + 0.5*RULESET.tuning.hpMul;
-  b.hp = b.maxHp = ENEMY_TYPES[type].hp * (1 + 0.2*(S.wave-1)) * bossMul;
+  b.hp = b.maxHp = ENEMY_TYPES[type].hp * (1 + 0.35*(enemyHpScale()*RULESET.tuning.hpMul - 1)) * bossMul;
   b.atkCd = 1.6;
   b.pendingMove = null; b.dash = 0; b.dashAng = 0; b.moveSeq = (Math.random()*3)|0;
   S.bossRage = 0; S.bossRageT = 0;
@@ -3357,7 +3377,7 @@ function updateWeapons(dt){
         slot.cd = 0;
         continue;
       }
-      slot.cd = st.cd * cdMulFor(id);
+      slot.cd = Math.max(0.034, st.cd * cdMulFor(id));
       slot.kick = 1;
       WCTX = { idx:i, id, ang:slot.aim, tg };
       if (id === 'blade') fireBlade(st);
@@ -3392,7 +3412,7 @@ function updateOrbs(dt){
       if (e.dead || e.orbCd > 0) continue;
       if (dist2(ox,oy,e.x,e.y) < (e.r+11)*(e.r+11)){
         damageEnemy(e, st.dmg);
-        e.orbCd = st.tick;
+        e.orbCd = Math.max(0.10, st.tick * cdMulFor('orbit'));
         burst(ox, oy, '#5a8bbc', 3, 90);
       }
     }
@@ -3404,20 +3424,22 @@ function updateOrbs(dt){
    ========================================================= */
 /* ---------- 妖王遗宝（每击败一次妖王三选一，可叠加） ---------- */
 const RELICS = {
-  dmg:  { name:'斩王印', icon:'👑', desc:'全部伤害 +25%' },
-  hp:   { name:'血玉髓', icon:'❤️', desc:'气血上限 +40，并回满气血' },
-  gold: { name:'聚灵珠', icon:'💠', desc:'灵石获取 +25%' },
-  spd:  { name:'疾风羽', icon:'🪶', desc:'移动速度 +8%' },
-  cd:   { name:'天机符', icon:'📿', desc:'神通冷却 −10%' },
-  crit: { name:'破军魄', icon:'🔥', desc:'暴击率 +6%' }
+  dmg:  { name:'斩王印', icon:'👑', max:4, desc:'全部伤害 +18%' },
+  hp:   { name:'血玉髓', icon:'❤️', max:6, desc:'气血上限 +40，并回满气血' },
+  gold: { name:'聚灵珠', icon:'💠', max:3, desc:'灵石获取 +18%' },
+  spd:  { name:'疾风羽', icon:'🪶', max:3, desc:'移动速度 +5%' },
+  cd:   { name:'天机符', icon:'📿', max:3, desc:'神通施速 +10%' },
+  crit: { name:'破军魄', icon:'🔥', max:3, desc:'暴击率 +6%' }
 };
 function rollTreasure(){
-  const ids = Object.keys(RELICS);
+  const ids = Object.keys(RELICS).filter(id => (S.relics ? (S.relics[id] || 0) : 0) < RELICS[id].max);
+  if (!ids.length) return [];
   for (let i = ids.length - 1; i > 0; i--){ const j = (Math.random() * (i + 1)) | 0; const tmp = ids[i]; ids[i] = ids[j]; ids[j] = tmp; }
   return ids.slice(0, 3).map(id => ({ kind:'relic', id }));
 }
 function applyRelic(id){
   if (!S.relics) S.relics = { dmg:0, hp:0, gold:0, spd:0, cd:0, crit:0 };
+  if (!RELICS[id] || (S.relics[id] || 0) >= RELICS[id].max) return;
   S.relics[id] = (S.relics[id] || 0) + 1;
   if (id === 'hp'){ S.player.maxHp += 40; S.player.hp = S.player.maxHp; }
   const R = RELICS[id];
@@ -3499,10 +3521,15 @@ function beginTribulation(){
   bgmSetBoss(true);
   sfx('tianjie');
 }
+// v7 M7：渡劫心魔固定按第 40 波口径生成，不随玩家拖延的波次膨胀
+const TRIB_ANCHOR_W = 39;   // w = wave - 1
+const TRIB_HP_SCALE = (1 + 0.24*TRIB_ANCHOR_W + 0.010*TRIB_ANCHOR_W*TRIB_ANCHOR_W) * 1.7;
+const TRIB_DMG_SCALE = 1 + 0.10*TRIB_ANCHOR_W + 0.002*TRIB_ANCHOR_W*TRIB_ANCHOR_W;
 function spawnTribAdd(){
   const P = S.player, a = rand(0, TAU), d = rand(300, 420);
   const x = clamp(P.x + Math.cos(a) * d, 30, A.w - 30), y = clamp(P.y + Math.sin(a) * d, 30, A.h - 30);
-  spawnEnemy(Math.random() < 0.5 ? 'wraith' : 'bat', { at:{ x, y } });
+  spawnEnemy(Math.random() < 0.5 ? 'wraith' : 'bat',
+    { at:{ x, y }, hpScale:TRIB_HP_SCALE, dmgScale:TRIB_DMG_SCALE });
 }
 function updateTribulation(dt){
   const T = S.trib, P = S.player;
@@ -3516,7 +3543,7 @@ function updateTribulation(dt){
     else { const a = rand(0, TAU), dd = rand(64, 200); tx = P.x + Math.cos(a) * dd; ty = P.y + Math.sin(a) * dd; }
     tx = clamp(tx, 46, A.w - 46); ty = clamp(ty, 46, A.h - 46);
     S.effects.push({ kind:'thunder', x:tx, y:ty, r:66, delay:1.0, life:1.3, max:1.3,
-      dmg: Math.round(ENEMY_TYPES.zombie.dmg * 0.9 * enemyDmgScale() * 1.12), done:false });
+      dmg: Math.round(S.player.maxHp * 0.09), done:false });
   }
   // 心魔：每 2.6 息自远处现身 2 只（最后 3 息不再添乱）
   if (T.adds <= 0 && T.t > 3){ T.adds = 2.6; spawnTribAdd(); spawnTribAdd(); }
@@ -3561,7 +3588,7 @@ function bossRageUp(){
   const b = S.boss;
   if (!b || b.dead) return;
   S.bossRage = (S.bossRage || 0) + 1;
-  b.speed *= 1.10;
+  b.speed = Math.min(b.speed * 1.10, (b.baseSpeed || b.speed) * 2.0);
   b.interval = Math.max(0.85, b.interval * 0.9);
   S.shake = Math.max(S.shake, 8);
   sfx('rage', b.x, b.y);
@@ -3961,7 +3988,7 @@ function rollOffers(){
     const c = cands.splice((Math.random() * cands.length) | 0, 1)[0];
     seen.add(offerKey(c)); out.push(c);
   }
-  while (out.length < 3 && oids.length){
+  while (out.length < 3 && oids.length && rosterMaxed()){
     const id = oids.splice((Math.random() * oids.length) | 0, 1)[0];
     out.push({ kind:'od', id });
   }
@@ -8522,6 +8549,28 @@ window.__test = {
     else if (PASSIVES[id]){ S.passiveLv[id] = (S.passiveLv[id]||0) + (n||1); }
   },
   cdm(id){ return +cdMulFor(id).toFixed(4); },
+  v7(){ return { cd:+cdMulFor('blade').toFixed(4), haste:+hasteSum().toFixed(3), crit:+critChance().toFixed(4),
+    dmg:+dmgMul().toFixed(3), gold:+goldMul().toFixed(3), spd:Math.round(moveSpeed()),
+    relicCap:Object.keys(RELICS).map(k => k + ':' + RELICS[k].max),
+    hpScale:+(enemyHpScale()*RULESET.tuning.hpMul).toFixed(2),
+    bossHp:S.boss ? Math.round(S.boss.maxHp) : 0 }; },
+  v7set(cfg){
+    if (cfg.od) Object.assign(S.overdrive, cfg.od);
+    if (cfg.relics) Object.assign(S.relics, cfg.relics);
+    if (cfg.daoguo) Object.assign(META.daoguo, cfg.daoguo);
+    if (cfg.wave !== undefined) startWave(cfg.wave);
+    if (cfg.waveScreen) openWaveScreen();
+    return window.__test.v7();
+  },
+  v7apply(id, n){ for (let i=0;i<(n||1);i++) applyRelic(id); return Object.assign({}, S.relics); },
+  combo(n){ S.combo = n|0; S.comboT = 99; S.comboDirty = true; updateHUD(); return n|0; },
+  v7probe(){ return {
+    phase:S.phase, wave:S.wave, maxHp:Math.round(S.player.maxHp),
+    thunder:S.effects.filter(f => f.kind === 'thunder').map(f => f.dmg),
+    adds:S.enemies.map(e => ({ t:e.type, max:Math.round(e.maxHp), dmg:+e.dmg.toFixed(1) })),
+    relics:Object.assign({}, S.relics), od:Object.assign({}, S.overdrive),
+    treasure:rollTreasure().map(o => o.id),
+    bossBaseSpeed:S.boss ? Math.round(S.boss.baseSpeed || 0) : 0 }; },
   focus(){ return S.focusTgt ? { x:Math.round(S.focusTgt.x), y:Math.round(S.focusTgt.y),
     dead:!!S.focusTgt.dead, alive:S.enemies.indexOf(S.focusTgt) >= 0 } : null; },
   enemies(){ return S.enemies.map(e => ({ t:e.type, hp:+e.hp.toFixed(1), max:+e.maxHp.toFixed(1), ch:+(e.charge||0).toFixed(2), cd:+(e.atkCd||0).toFixed(2), sight:e.sight,
